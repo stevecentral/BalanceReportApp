@@ -19,11 +19,13 @@ class HomePage(QWidget):
         subtitle.setStyleSheet("font-size: 16px; color: #bdbdbd;")
 
         new_report_button = QPushButton("Create New Report")
+        saved_reports_button = QPushButton("Saved Reports")
         previous_reports_button = QPushButton("Previous Reports")
         donor_records_button = QPushButton("Donor Records")
 
         buttons = (
             new_report_button,
+            saved_reports_button,
             previous_reports_button,
             donor_records_button,
         )
@@ -34,6 +36,9 @@ class HomePage(QWidget):
 
         new_report_button.clicked.connect(
             lambda: self.app_window.show_page("report_setup")
+        )
+        saved_reports_button.clicked.connect(
+            lambda: self.app_window.show_page("saved_reports")
         )
 
         layout = QVBoxLayout()

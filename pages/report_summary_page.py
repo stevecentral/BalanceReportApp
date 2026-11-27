@@ -79,6 +79,12 @@ class ReportSummaryPage(QWidget):
             lambda: self.app_window.show_page("expenses")
         )
 
+        donations_button = QPushButton("Donations")
+        donations_button.setStyleSheet(SECONDARY_BUTTON)
+        donations_button.clicked.connect(
+            lambda: self.app_window.show_page("donations")
+        )
+
         save_draft_button = QPushButton("Save Draft")
         save_draft_button.setStyleSheet(PRIMARY_BUTTON)
         save_draft_button.clicked.connect(self.app_window.save_current_draft)
@@ -89,6 +95,7 @@ class ReportSummaryPage(QWidget):
 
         navigation_row = QHBoxLayout()
         navigation_row.addWidget(back_button)
+        navigation_row.addWidget(donations_button)
         navigation_row.addStretch()
         navigation_row.addWidget(self.status_label)
         navigation_row.addWidget(save_draft_button)

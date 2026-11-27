@@ -114,6 +114,17 @@ class DraftRepository:
             ),
         }
 
+    def list_saved_draft_dates(self):
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT date_key
+                FROM report_drafts
+                ORDER BY date_key DESC
+                """
+            ).fetchall()
+        return [row[0] for row in rows]
+
     def save_draft(
         self,
         date_key,

@@ -11,6 +11,7 @@ from pages.expenses_page import ExpensesPage
 from pages.home_page import HomePage
 from pages.report_setup_page import ReportSetupPage
 from pages.report_summary_page import ReportSummaryPage
+from pages.saved_reports_page import SavedReportsPage
 
 
 class MainWindow(QMainWindow):
@@ -35,6 +36,7 @@ class MainWindow(QMainWindow):
             "donations": DonationsPage(self),
             "expenses": ExpensesPage(self),
             "report_summary": ReportSummaryPage(self),
+            "saved_reports": SavedReportsPage(self),
         }
 
         for page in self.pages.values():
@@ -43,9 +45,28 @@ class MainWindow(QMainWindow):
         self.show_page("home")
 
     def show_page(self, page_name):
+        if page_name == "saved_reports":
+            self.pages["saved_reports"].refresh()
         self.page_stack.setCurrentWidget(self.pages[page_name])
 
     def start_report(self, report_date):
+        self._activate_report(report_date)
+        self.show_page("donations")
+
+    def open_saved_report(self, date_key):
+        report_date = QDate.fromString(date_key, "yyyy-MM-dd")
+        if not report_date.isValid():
+            QMessageBox.warning(
+                self,
+                "Invalid Report Date",
+                f"The saved report date is invalid: {date_key}",
+            )
+            return
+
+        self._activate_report(report_date)
+        self.show_page("report_summary")
+
+    def _activate_report(self, report_date):
         self.selected_report_date = report_date
         draft_key = report_date.toString("yyyy-MM-dd")
         self.current_draft_key = draft_key
@@ -80,7 +101,6 @@ class MainWindow(QMainWindow):
         self.pages["donations"].update_date(report_date, donations)
         self.pages["expenses"].update_date(report_date, expenses)
         self.pages["report_summary"].update_date(report_date)
-        self.show_page("donations")
 
     def get_current_draft_entries(self):
         if self.current_draft_key is None:
