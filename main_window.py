@@ -47,6 +47,8 @@ class MainWindow(QMainWindow):
     def show_page(self, page_name):
         if page_name == "saved_reports":
             self.pages["saved_reports"].refresh()
+        elif page_name == "expenses":
+            self.pages["expenses"].refresh_table()
         self.page_stack.setCurrentWidget(self.pages[page_name])
 
     def start_report(self, report_date):
