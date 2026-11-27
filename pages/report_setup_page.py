@@ -19,19 +19,17 @@ class ReportSetupPage(QWidget):
         self.app_window = app_window
 
         title = QLabel("Create New Report")
-        title.setStyleSheet(
-            "font-size: 30px; font-weight: bold; color: #111827;"
-        )
+        title.setStyleSheet("font-size: 30px; font-weight: bold; color: #f2f2f2;")
 
         description = QLabel(
             "Choose the date that this report belongs to. "
             "It will be filed under the matching year and month."
         )
         description.setWordWrap(True)
-        description.setStyleSheet("font-size: 15px; color: #6b7280;")
+        description.setStyleSheet("font-size: 15px; color: #bdbdbd;")
 
         date_label = QLabel("Report date")
-        date_label.setStyleSheet("font-size: 15px; font-weight: 600;")
+        date_label.setStyleSheet("font-size: 15px; font-weight: 600; color: #f2f2f2;")
 
         self.date_input = QDateEdit()
         self.date_input.setDate(QDate.currentDate())

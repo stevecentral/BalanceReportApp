@@ -9,9 +9,16 @@ def main():
     app = QApplication(sys.argv)
 
     app.setApplicationName("BalanceReportApp")
-    app.setStyleSheet(
-        "QMainWindow, QWidget { background-color: #f8fafc; }"
-    )
+    app.setStyleSheet("""
+        QWidget {
+            background-color: #242424;
+            color: #f2f2f2;
+        }
+
+        QLabel {
+            background-color: transparent;
+        }
+    """)
 
     window = MainWindow()
     window.show()

@@ -1,8 +1,8 @@
 PRIMARY_BUTTON = """
 QPushButton {
-    background-color: #2563eb;
-    color: white;
-    border: none;
+    background-color: #424242;
+    color: #f2f2f2;
+    border: 1px solid #585858;
     border-radius: 8px;
     padding: 12px 18px;
     font-size: 15px;
@@ -10,34 +10,21 @@ QPushButton {
 }
 
 QPushButton:hover {
-    background-color: #1d4ed8;
+    background-color: #505050;
 }
 
 QPushButton:pressed {
-    background-color: #1e40af;
+    background-color: #383838;
 }
 """
 
-SECONDARY_BUTTON = """
-QPushButton {
-    background-color: #e5e7eb;
-    color: #111827;
-    border: none;
-    border-radius: 8px;
-    padding: 12px 18px;
-    font-size: 15px;
-    font-weight: 600;
-}
-
-QPushButton:hover {
-    background-color: #d1d5db;
-}
-"""
+SECONDARY_BUTTON = PRIMARY_BUTTON
 
 DATE_INPUT = """
 QDateEdit {
-    background-color: white;
-    border: 1px solid #d1d5db;
+    background-color: #383838;
+    color: #f2f2f2;
+    border: 1px solid #585858;
     border-radius: 7px;
     padding: 8px;
     font-size: 15px;
@@ -46,8 +33,13 @@ QDateEdit {
 
 CARD = """
 QFrame {
-    background-color: white;
-    border: 1px solid #e5e7eb;
+    background-color: #303030;
+    border: 1px solid #484848;
     border-radius: 12px;
+}
+
+QFrame QLabel {
+    background-color: transparent;
+    border: none;
 }
 """

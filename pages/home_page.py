@@ -12,13 +12,11 @@ class HomePage(QWidget):
 
         title = QLabel("Balance Report")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet(
-            "font-size: 34px; font-weight: bold; color: #111827;"
-        )
+        title.setStyleSheet("font-size: 34px; font-weight: bold; color: #f2f2f2;")
 
         subtitle = QLabel("Create and manage financial reports")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        subtitle.setStyleSheet("font-size: 16px; color: #6b7280;")
+        subtitle.setStyleSheet("font-size: 16px; color: #bdbdbd;")
 
         new_report_button = QPushButton("Create New Report")
         previous_reports_button = QPushButton("Previous Reports")
