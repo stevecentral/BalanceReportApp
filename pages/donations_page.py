@@ -1,7 +1,51 @@
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+import re
+from decimal import Decimal, InvalidOperation
 
-from styles import SECONDARY_BUTTON
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE, TEXT_INPUT
+
+
+def parse_amount(text):
+    text = text.strip()
+    if not text:
+        raise ValueError("Enter an amount.")
+    if not re.fullmatch(r"\d+(?:\.\d{1,2})?", text):
+        raise ValueError("Enter a valid amount with no more than two decimal places.")
+
+    try:
+        amount = Decimal(text)
+    except InvalidOperation:
+        raise ValueError("Enter a valid amount.")
+
+    if amount <= 0:
+        raise ValueError("Amount must be greater than zero.")
+
+    cents = int(amount * 100)
+    if cents <= 0:
+        raise ValueError("Amount must be greater than zero.")
+    return cents
+
+
+def format_cents(cents):
+    negative = cents < 0
+    cents = abs(cents)
+    value = f"${cents // 100}.{cents % 100:02d}"
+    return f"-{value}" if negative else value
 
 
 class DonationsPage(QWidget):
@@ -9,27 +53,75 @@ class DonationsPage(QWidget):
         super().__init__()
 
         self.app_window = app_window
+        self.entries = []
+        self.editing_index = None
 
         title = QLabel("Donations")
         title.setStyleSheet("font-size: 30px; font-weight: bold;")
 
         self.date_label = QLabel()
-        self.date_label.setStyleSheet("font-size: 15px; color: #6b7280;")
+        self.date_label.setStyleSheet("font-size: 15px; color: #bdbdbd;")
+        self.status_label = QLabel("Saved")
+        self.status_label.setStyleSheet("font-size: 14px; color: #bdbdbd;")
 
-        placeholder = QLabel(
-            "The donation-entry table and donor autocomplete will go here next."
-        )
-        placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        placeholder.setStyleSheet(
-            """
-            background-color: white;
-            border: 2px dashed #d1d5db;
-            border-radius: 12px;
-            color: #6b7280;
-            font-size: 16px;
-            padding: 80px;
-            """
-        )
+        entry_card = QFrame()
+        entry_card.setStyleSheet(CARD)
+        entry_layout = QVBoxLayout(entry_card)
+        entry_layout.setContentsMargins(20, 18, 20, 18)
+        entry_layout.setSpacing(10)
+
+        amount_label = QLabel("Amount")
+        amount_label.setStyleSheet("font-size: 14px; font-weight: 600;")
+        description_label = QLabel("Description (optional)")
+        description_label.setStyleSheet("font-size: 14px; font-weight: 600;")
+
+        self.amount_input = QLineEdit()
+        self.amount_input.setPlaceholderText("0.00")
+        self.amount_input.setStyleSheet(TEXT_INPUT)
+
+        self.description_input = QLineEdit()
+        self.description_input.setPlaceholderText("Optional note")
+        self.description_input.setStyleSheet(TEXT_INPUT)
+
+        self.save_button = QPushButton("Add Donation")
+        self.save_button.setStyleSheet(PRIMARY_BUTTON)
+        self.save_button.clicked.connect(self.save_entry)
+
+        self.cancel_edit_button = QPushButton("Cancel Edit")
+        self.cancel_edit_button.setStyleSheet(SECONDARY_BUTTON)
+        self.cancel_edit_button.clicked.connect(self.cancel_edit)
+        self.cancel_edit_button.hide()
+
+        entry_layout.addWidget(amount_label)
+        entry_layout.addWidget(self.amount_input)
+        entry_layout.addWidget(description_label)
+        entry_layout.addWidget(self.description_input)
+
+        button_row = QHBoxLayout()
+        button_row.addWidget(self.save_button)
+        button_row.addWidget(self.cancel_edit_button)
+        button_row.addStretch()
+        entry_layout.addLayout(button_row)
+
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Amount", "Description"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.setMinimumHeight(220)
+        self.table.setStyleSheet(TABLE)
+        self.table.doubleClicked.connect(self.edit_selected_row)
+
+        self.edit_button = QPushButton("Edit")
+        self.edit_button.setStyleSheet(SECONDARY_BUTTON)
+        self.edit_button.clicked.connect(self.edit_selected_row)
+
+        self.remove_button = QPushButton("Remove")
+        self.remove_button.setStyleSheet(SECONDARY_BUTTON)
+        self.remove_button.clicked.connect(self.remove_selected_entry)
 
         back_button = QPushButton("Back")
         back_button.setStyleSheet(SECONDARY_BUTTON)
@@ -37,21 +129,147 @@ class DonationsPage(QWidget):
             lambda: self.app_window.show_page("report_setup")
         )
 
+        expenses_button = QPushButton("Continue to Expenses")
+        expenses_button.setStyleSheet(PRIMARY_BUTTON)
+        expenses_button.clicked.connect(
+            lambda: self.app_window.show_page("expenses")
+        )
+
+        save_draft_button = QPushButton("Save Draft")
+        save_draft_button.setStyleSheet(PRIMARY_BUTTON)
+        save_draft_button.clicked.connect(self.app_window.save_current_draft)
+
+        total_label = QLabel("Running Total:")
+        total_label.setStyleSheet("font-size: 18px; font-weight: 600;")
+        self.total_value = QLabel("$0.00")
+        self.total_value.setStyleSheet("font-size: 22px; font-weight: bold;")
+
+        table_button_row = QHBoxLayout()
+        table_button_row.addWidget(self.edit_button)
+        table_button_row.addWidget(self.remove_button)
+        table_button_row.addStretch()
+        table_button_row.addWidget(total_label)
+        table_button_row.addWidget(self.total_value)
+
+        navigation_row = QHBoxLayout()
+        navigation_row.addWidget(back_button)
+        navigation_row.addStretch()
+        navigation_row.addWidget(self.status_label)
+        navigation_row.addWidget(save_draft_button)
+        navigation_row.addWidget(expenses_button)
+
         layout = QVBoxLayout()
-        layout.setContentsMargins(100, 70, 100, 70)
+        layout.setContentsMargins(100, 55, 100, 55)
         layout.setSpacing(16)
         layout.addWidget(title)
         layout.addWidget(self.date_label)
-        layout.addSpacing(15)
-        layout.addWidget(placeholder)
+        layout.addWidget(entry_card)
+        layout.addWidget(self.table)
+        layout.addLayout(table_button_row)
         layout.addStretch()
-        layout.addWidget(
-            back_button,
-            alignment=Qt.AlignmentFlag.AlignLeft,
-        )
+        layout.addLayout(navigation_row)
 
         self.setLayout(layout)
 
-    def update_date(self, report_date):
+    def update_date(self, report_date, entries=None):
         formatted_date = report_date.toString("MMMM d, yyyy")
         self.date_label.setText(f"Report date: {formatted_date}")
+        self.entries = list(entries if entries is not None else self.app_window.get_current_draft_entries())
+        self.editing_index = None
+        self.save_button.setText("Add Donation")
+        self.cancel_edit_button.hide()
+        self.amount_input.clear()
+        self.description_input.clear()
+        self.update_save_status(
+            bool(
+                self.app_window.report_drafts.get(
+                    self.app_window.current_draft_key, {}
+                ).get("dirty", False)
+            )
+        )
+        self.refresh_table()
+
+    def update_save_status(self, dirty):
+        if dirty:
+            self.status_label.setText("Unsaved changes")
+            self.status_label.setStyleSheet("font-size: 14px; font-weight: 600; color: #f0b36a;")
+        else:
+            self.status_label.setText("Saved")
+            self.status_label.setStyleSheet("font-size: 14px; color: #bdbdbd;")
+
+    def parse_amount(self, text):
+        return parse_amount(text)
+
+    def format_cents(self, cents):
+        return format_cents(cents)
+
+    def save_entry(self):
+        try:
+            cents = self.parse_amount(self.amount_input.text())
+        except ValueError as error:
+            QMessageBox.warning(self, "Invalid Amount", str(error))
+            self.amount_input.setFocus()
+            return
+
+        entry = {
+            "amount_cents": cents,
+            "description": self.description_input.text().strip(),
+        }
+
+        if self.editing_index is None:
+            self.entries.append(entry)
+        else:
+            self.entries[self.editing_index] = entry
+
+        self.app_window.set_current_draft_entries(self.entries)
+        self.app_window.mark_current_draft_dirty()
+        self.cancel_edit()
+        self.refresh_table()
+
+    def edit_selected_row(self, *_args):
+        row = self.table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "No Donation Selected", "Select a donation to edit.")
+            return
+
+        self.editing_index = row
+        entry = self.entries[row]
+        cents = entry["amount_cents"]
+        self.amount_input.setText(f"{cents // 100}.{cents % 100:02d}")
+        self.description_input.setText(entry["description"])
+        self.save_button.setText("Save Changes")
+        self.cancel_edit_button.show()
+        self.amount_input.setFocus()
+        self.amount_input.selectAll()
+
+    def cancel_edit(self):
+        self.editing_index = None
+        self.save_button.setText("Add Donation")
+        self.cancel_edit_button.hide()
+        self.amount_input.clear()
+        self.description_input.clear()
+
+    def remove_selected_entry(self):
+        row = self.table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "No Donation Selected", "Select a donation to remove.")
+            return
+
+        del self.entries[row]
+        self.app_window.set_current_draft_entries(self.entries)
+        self.app_window.mark_current_draft_dirty()
+        self.cancel_edit()
+        self.refresh_table()
+
+    def refresh_table(self):
+        self.table.setRowCount(len(self.entries))
+        for row, entry in enumerate(self.entries):
+            cents = entry["amount_cents"]
+            amount_item = QTableWidgetItem(f"{cents // 100}.{cents % 100:02d}")
+            description_item = QTableWidgetItem(entry["description"])
+            amount_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.table.setItem(row, 0, amount_item)
+            self.table.setItem(row, 1, description_item)
+
+        total_cents = sum(entry["amount_cents"] for entry in self.entries)
+        self.total_value.setText(self.format_cents(total_cents))

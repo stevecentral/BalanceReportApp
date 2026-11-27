@@ -1,16 +1,26 @@
 from PySide6.QtCore import QDate
-from PySide6.QtWidgets import QMainWindow, QStackedWidget
+from PySide6.QtWidgets import (
+    QMessageBox,
+    QMainWindow,
+    QStackedWidget,
+)
 
+from database.draft_repository import DraftRepository
 from pages.donations_page import DonationsPage
+from pages.expenses_page import ExpensesPage
 from pages.home_page import HomePage
 from pages.report_setup_page import ReportSetupPage
+from pages.report_summary_page import ReportSummaryPage
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, database_path=None):
         super().__init__()
 
         self.selected_report_date = QDate.currentDate()
+        self.report_drafts = {}
+        self.current_draft_key = None
+        self.draft_repository = DraftRepository(database_path)
 
         self.setWindowTitle("BalanceReportApp")
         self.resize(1000, 700)
@@ -23,6 +33,8 @@ class MainWindow(QMainWindow):
             "home": HomePage(self),
             "report_setup": ReportSetupPage(self),
             "donations": DonationsPage(self),
+            "expenses": ExpensesPage(self),
+            "report_summary": ReportSummaryPage(self),
         }
 
         for page in self.pages.values():
@@ -35,5 +47,123 @@ class MainWindow(QMainWindow):
 
     def start_report(self, report_date):
         self.selected_report_date = report_date
-        self.pages["donations"].update_date(report_date)
+        draft_key = report_date.toString("yyyy-MM-dd")
+        self.current_draft_key = draft_key
+
+        if draft_key not in self.report_drafts:
+            try:
+                draft = self.draft_repository.load_draft(draft_key)
+            except Exception:
+                draft = {
+                    "donations": [],
+                    "expenses": [],
+                    "opening_balance_cents": None,
+                }
+                load_error = True
+            else:
+                load_error = False
+            self.report_drafts[draft_key] = {
+                "donations": draft["donations"],
+                "expenses": draft["expenses"],
+                "opening_balance_cents": draft.get("opening_balance_cents"),
+                "dirty": False,
+            }
+            if load_error:
+                QMessageBox.warning(
+                    self,
+                    "Draft Load Error",
+                    "The saved draft could not be loaded. Current entries will remain available for this session.",
+                )
+
+        donations = self.report_drafts[draft_key]["donations"]
+        expenses = self.report_drafts[draft_key]["expenses"]
+        self.pages["donations"].update_date(report_date, donations)
+        self.pages["expenses"].update_date(report_date, expenses)
+        self.pages["report_summary"].update_date(report_date)
         self.show_page("donations")
+
+    def get_current_draft_entries(self):
+        if self.current_draft_key is None:
+            return []
+        return list(self.report_drafts[self.current_draft_key]["donations"])
+
+    def set_current_draft_entries(self, entries):
+        if self.current_draft_key is not None:
+            self.report_drafts[self.current_draft_key]["donations"] = list(entries)
+
+    def get_current_expense_entries(self):
+        if self.current_draft_key is None:
+            return []
+        return list(self.report_drafts[self.current_draft_key]["expenses"])
+
+    def set_current_expense_entries(self, entries):
+        if self.current_draft_key is not None:
+            self.report_drafts[self.current_draft_key]["expenses"] = list(entries)
+
+    def get_opening_balance_cents(self):
+        if self.current_draft_key is None:
+            return None
+        return self.report_drafts[self.current_draft_key]["opening_balance_cents"]
+
+    def set_opening_balance_cents(self, cents):
+        if self.current_draft_key is not None:
+            self.report_drafts[self.current_draft_key]["opening_balance_cents"] = cents
+
+    def mark_current_draft_dirty(self):
+        if self.current_draft_key is not None:
+            self.report_drafts[self.current_draft_key]["dirty"] = True
+            self.pages["donations"].update_save_status(True)
+            self.pages["expenses"].update_save_status(True)
+            self.pages["report_summary"].update_save_status(True)
+
+    def mark_current_draft_saved(self):
+        if self.current_draft_key is not None:
+            self.report_drafts[self.current_draft_key]["dirty"] = False
+            self.pages["donations"].update_save_status(False)
+            self.pages["expenses"].update_save_status(False)
+            self.pages["report_summary"].update_save_status(False)
+
+    def save_current_draft(self):
+        if self.current_draft_key is None:
+            return False
+
+        donations = self.get_current_draft_entries()
+        expenses = self.get_current_expense_entries()
+        opening_balance_cents = self.get_opening_balance_cents()
+        try:
+            self.draft_repository.save_draft(
+                self.current_draft_key,
+                donations,
+                expenses,
+                opening_balance_cents,
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Save Draft Failed",
+                f"Could not save the draft:\n{error}\n\nYour current edits remain available for retry.",
+            )
+            return False
+
+        self.mark_current_draft_saved()
+        return True
+
+    def closeEvent(self, event):
+        dirty_dates = [
+            key
+            for key, draft in self.report_drafts.items()
+            if draft["dirty"]
+        ]
+        if dirty_dates:
+            response = QMessageBox.question(
+                self,
+                "Unsaved Draft Changes",
+                "One or more report drafts have unsaved changes. Close anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if response != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+
+        event.accept()
