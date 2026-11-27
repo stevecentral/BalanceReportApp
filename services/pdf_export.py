@@ -1,0 +1,183 @@
+import os
+import tempfile
+from pathlib import Path
+
+from PySide6.QtCore import QMarginsF, QRect, Qt
+from PySide6.QtGui import QFont, QFontMetrics, QPageLayout, QPageSize, QPainter, QPdfWriter
+
+
+def export_report_pdf(destination, report):
+    destination_path = Path(destination)
+    file_descriptor, temporary_path = tempfile.mkstemp(
+        prefix=f".{destination_path.stem}-",
+        suffix=".pdf",
+        dir=str(destination_path.parent),
+    )
+    os.close(file_descriptor)
+
+    try:
+        _write_pdf(temporary_path, report)
+        with open(temporary_path, "rb") as pdf_file:
+            if pdf_file.read(5) != b"%PDF-":
+                raise OSError("PDF generation did not produce a valid PDF file.")
+        os.replace(temporary_path, destination_path)
+    finally:
+        if os.path.exists(temporary_path):
+            os.remove(temporary_path)
+
+
+def _write_pdf(path, report):
+    writer = QPdfWriter(path)
+    writer.setResolution(96)
+    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    writer.setPageMargins(
+        QMarginsF(18, 18, 18, 18),
+        QPageLayout.Unit.Millimeter,
+    )
+
+    painter = QPainter()
+    if not painter.begin(writer):
+        raise OSError("Could not initialize the PDF writer.")
+
+    try:
+        painter.setPen(Qt.GlobalColor.black)
+        page = writer.pageLayout().paintRectPixels(writer.resolution())
+        left = page.left()
+        right = page.right()
+        top = page.top()
+        bottom = page.bottom()
+        content_width = page.width()
+        y = top
+
+        title_font = QFont("Arial", 19, QFont.Weight.Bold)
+        heading_font = QFont("Arial", 13, QFont.Weight.Bold)
+        body_font = QFont("Arial", 10)
+        table_header_font = QFont("Arial", 10, QFont.Weight.Bold)
+        amount_font = QFont("Arial", 10)
+        metrics = QFontMetrics(body_font)
+
+        painter.setFont(title_font)
+        painter.drawText(
+            QRect(left, y, content_width, 32),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            "Balance Report",
+        )
+        y += 38
+
+        painter.setFont(body_font)
+        painter.drawText(
+            QRect(left, y, content_width, 22),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            f"Report date: {report['report_date']}",
+        )
+        y += 32
+
+        summary_rows = (
+            ("Opening Balance", report["opening_balance"]),
+            ("Total Donations", report["total_donations"]),
+            ("Total Expenses", report["total_expenses"]),
+            ("Net Activity", report["net_activity"]),
+            ("Closing Balance", report["closing_balance"]),
+        )
+        label_width = content_width - 140
+        for label, amount in summary_rows:
+            painter.setFont(
+                heading_font if label == "Closing Balance" else body_font
+            )
+            height = 25
+            painter.drawText(
+                QRect(left, y, label_width, height),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
+            painter.drawText(
+                QRect(right - 140, y, 140, height),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                amount,
+            )
+            y += height
+        y += 18
+
+        amount_width = 115
+        description_width = content_width - amount_width
+
+        def draw_table_header(section_title):
+            nonlocal y
+            if y + 58 > bottom:
+                writer.newPage()
+                y = top
+
+            painter.setFont(heading_font)
+            painter.drawText(
+                QRect(left, y, content_width, 25),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                section_title,
+            )
+            y += 28
+
+            painter.setFont(table_header_font)
+            painter.drawText(
+                QRect(left, y, amount_width, 24),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                "Amount",
+            )
+            painter.drawText(
+                QRect(left + amount_width + 10, y, description_width - 10, 24),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                "Description",
+            )
+            y += 25
+            painter.drawLine(left, y, right, y)
+            y += 7
+
+        def draw_entries(section_title, entries):
+            nonlocal y
+            draw_table_header(section_title)
+
+            if not entries:
+                entries_to_draw = [{"amount": "", "description": "No entries"}]
+            else:
+                entries_to_draw = entries
+
+            for entry in entries_to_draw:
+                description = entry["description"] or "—"
+                available_width = description_width - 12
+                description_rect = metrics.boundingRect(
+                    0,
+                    0,
+                    available_width,
+                    100000,
+                    int(Qt.TextFlag.TextWordWrap),
+                    description,
+                )
+                row_height = max(25, description_rect.height() + 8)
+
+                if y + row_height > bottom:
+                    writer.newPage()
+                    y = top
+                    draw_table_header(section_title)
+
+                painter.setFont(amount_font)
+                painter.drawText(
+                    QRect(left, y, amount_width, row_height),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
+                    entry["amount"],
+                )
+                painter.setFont(body_font)
+                painter.drawText(
+                    QRect(left + amount_width + 10, y, available_width, row_height),
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignTop
+                    | Qt.TextFlag.TextWordWrap,
+                    description,
+                )
+                y += row_height
+                painter.drawLine(left, y, right, y)
+                y += 4
+
+            y += 18
+
+        draw_entries("Donations", report["donations"])
+        draw_entries("Expenses", report["expenses"])
+    finally:
+        painter.end()

@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from pages.donations_page import format_cents
+from services.pdf_export import export_report_pdf
 from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TEXT_INPUT
 
 
@@ -81,11 +83,16 @@ class ReportSummaryPage(QWidget):
         save_draft_button.setStyleSheet(PRIMARY_BUTTON)
         save_draft_button.clicked.connect(self.app_window.save_current_draft)
 
+        export_button = QPushButton("Export PDF")
+        export_button.setStyleSheet(PRIMARY_BUTTON)
+        export_button.clicked.connect(self.export_pdf)
+
         navigation_row = QHBoxLayout()
         navigation_row.addWidget(back_button)
         navigation_row.addStretch()
         navigation_row.addWidget(self.status_label)
         navigation_row.addWidget(save_draft_button)
+        navigation_row.addWidget(export_button)
 
         layout = QVBoxLayout()
         layout.setContentsMargins(100, 55, 100, 55)
@@ -164,35 +171,102 @@ class ReportSummaryPage(QWidget):
         self.refresh_summary()
 
     def refresh_summary(self):
-        opening_cents = self.app_window.get_opening_balance_cents()
-        donations = sum(
-            entry["amount_cents"]
-            for entry in self.app_window.get_current_draft_entries()
-        )
-        expenses = sum(
-            entry["amount_cents"]
-            for entry in self.app_window.get_current_expense_entries()
-        )
-        net = donations - expenses
+        summary = self.get_summary_data()
+        opening_cents = summary["opening_balance_cents"]
 
         if opening_cents is None:
             self.opening_value.setText("Opening Balance: —")
             self.closing_value.setText("Closing Balance: unavailable")
         else:
             self.opening_value.setText(
-                f"Opening Balance: {format_cents(opening_cents)}"
+                f"Opening Balance: {summary['opening_balance']}"
             )
-            closing = opening_cents + net
             self.closing_value.setText(
-                f"Closing Balance: {format_cents(closing)}"
+                f"Closing Balance: {summary['closing_balance']}"
             )
 
         self.donations_value.setText(
-            f"Total Donations: {format_cents(donations)}"
+            f"Total Donations: {summary['total_donations']}"
         )
         self.expenses_value.setText(
-            f"Total Expenses: {format_cents(expenses)}"
+            f"Total Expenses: {summary['total_expenses']}"
         )
         self.net_value.setText(
-            f"Net Activity: {format_cents(net)}"
+            f"Net Activity: {summary['net_activity']}"
         )
+
+    def get_summary_data(self):
+        opening_cents = self.app_window.get_opening_balance_cents()
+        donations = self.app_window.get_current_draft_entries()
+        expenses = self.app_window.get_current_expense_entries()
+        donation_total = sum(entry["amount_cents"] for entry in donations)
+        expense_total = sum(entry["amount_cents"] for entry in expenses)
+        net = donation_total - expense_total
+        closing = (
+            opening_cents + net if opening_cents is not None else None
+        )
+
+        return {
+            "report_date": self.app_window.selected_report_date.toString(
+                "MMMM d, yyyy"
+            ),
+            "opening_balance_cents": opening_cents,
+            "opening_balance": (
+                format_cents(opening_cents)
+                if opening_cents is not None
+                else "Unavailable"
+            ),
+            "total_donations": format_cents(donation_total),
+            "total_expenses": format_cents(expense_total),
+            "net_activity": format_cents(net),
+            "closing_balance": (
+                format_cents(closing) if closing is not None else "Unavailable"
+            ),
+            "donations": [
+                {
+                    "amount": format_cents(entry["amount_cents"]),
+                    "description": entry["description"],
+                }
+                for entry in donations
+            ],
+            "expenses": [
+                {
+                    "amount": format_cents(entry["amount_cents"]),
+                    "description": entry["description"],
+                }
+                for entry in expenses
+            ],
+        }
+
+    def export_pdf(self):
+        if self.app_window.get_opening_balance_cents() is None:
+            QMessageBox.warning(
+                self,
+                "Opening Balance Required",
+                "Set a valid opening balance before exporting the report.",
+            )
+            self.opening_input.setFocus()
+            return
+
+        date_key = self.app_window.selected_report_date.toString("yyyy-MM-dd")
+        suggested_path = f"Balance-Report-{date_key}.pdf"
+        file_path, _selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Export Report as PDF",
+            suggested_path,
+            "PDF files (*.pdf)",
+        )
+        if not file_path:
+            return
+
+        if not file_path.lower().endswith(".pdf"):
+            file_path += ".pdf"
+
+        try:
+            export_report_pdf(file_path, self.get_summary_data())
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "PDF Export Failed",
+                f"Could not write the PDF:\n{error}",
+            )
