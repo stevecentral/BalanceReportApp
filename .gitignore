@@ -10,6 +10,8 @@ __pycache__/
 
 # User financial data
 *.db
+*.db-shm
+*.db-wal
 Reports/
 Backups/
 
