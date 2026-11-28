@@ -2,11 +2,12 @@ import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QStandardPaths, Qt
+from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSettings, QStandardPaths
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -17,8 +18,11 @@ from PySide6.QtWidgets import (
 )
 
 from pages.donations_page import format_cents
-from services.cash_count import CASH_COUNT_CATEGORIES, cash_count_totals
-from services.pdf_export import export_report_pdf
+from services.cash_count import (
+    CASH_COUNT_CATEGORIES,
+    cash_count_totals,
+)
+from services.pdf_export import export_report_pdf, generate_report_pdf
 from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TEXT_INPUT
 
 
@@ -27,8 +31,10 @@ class ReportSummaryPage(QWidget):
         super().__init__()
 
         self.app_window = app_window
+        self._preview_buffer = QBuffer(self)
+        self.pdf_document = QPdfDocument(self)
 
-        title = QLabel("Report Summary")
+        title = QLabel("Report Preview")
         title.setStyleSheet("font-size: 30px; font-weight: bold;")
 
         self.date_label = QLabel()
@@ -38,52 +44,63 @@ class ReportSummaryPage(QWidget):
 
         opening_card = QFrame()
         opening_card.setStyleSheet(CARD)
-        opening_layout = QHBoxLayout(opening_card)
-        opening_layout.setContentsMargins(20, 18, 20, 18)
+        opening_layout = QVBoxLayout(opening_card)
+        opening_layout.setContentsMargins(18, 12, 18, 12)
+        opening_layout.setSpacing(6)
 
-        opening_label = QLabel("Opening Balance")
-        opening_label.setStyleSheet("font-size: 15px; font-weight: 600;")
-        self.opening_input = QLineEdit()
-        self.opening_input.setPlaceholderText("Enter 100.00 or -25.00")
-        self.opening_input.setStyleSheet(TEXT_INPUT)
-        opening_layout.addWidget(opening_label)
-        opening_layout.addWidget(self.opening_input)
-
-        set_opening_button = QPushButton("Set Opening Balance")
-        set_opening_button.setStyleSheet(PRIMARY_BUTTON)
-        set_opening_button.clicked.connect(self.set_opening_balance)
-        opening_layout.addWidget(set_opening_button)
-
-        summary_card = QFrame()
-        summary_card.setStyleSheet(CARD)
-        summary_layout = QGridLayout(summary_card)
-        summary_layout.setContentsMargins(24, 22, 24, 22)
-        summary_layout.setHorizontalSpacing(24)
-        summary_layout.setVerticalSpacing(14)
-
-        self.opening_value = QLabel("Opening Balance: —")
-        self.donations_value = QLabel("Total Donations: $0.00")
-        self.cash_count_values = {
-            category: QLabel(f"{label}: $0.00")
-            for category, label, _denominations in CASH_COUNT_CATEGORIES
-        }
-        self.total_income_value = QLabel("Total Income: $0.00")
-        self.expenses_value = QLabel("Total Expenses: $0.00")
-        self.net_value = QLabel("Net Activity: $0.00")
-        self.closing_value = QLabel("Closing Balance: unavailable")
-
-        summary_values = (
-            self.opening_value,
-            self.donations_value,
-            *self.cash_count_values.values(),
-            self.total_income_value,
-            self.expenses_value,
-            self.net_value,
-            self.closing_value,
+        opening_input_row = QHBoxLayout()
+        opening_label = QLabel(
+            "Opening Balance (amount on hand before this report period)"
         )
-        for index, label in enumerate(summary_values):
-            label.setStyleSheet("font-size: 18px; font-weight: 600;")
-            summary_layout.addWidget(label, index // 2, index % 2)
+        opening_label.setStyleSheet("font-size: 14px; font-weight: 600;")
+        self.opening_input = QLineEdit()
+        self.opening_input.setPlaceholderText("Optional, e.g. 100.00 or -25.00")
+        self.opening_input.setStyleSheet(TEXT_INPUT)
+        self.opening_input.setObjectName("opening_balance_input")
+        self.opening_input.editingFinished.connect(self.set_opening_balance)
+        opening_input_row.addWidget(opening_label)
+        opening_input_row.addWidget(self.opening_input, 1)
+
+        self.set_opening_button = QPushButton("Apply")
+        self.set_opening_button.setStyleSheet(SECONDARY_BUTTON)
+        self.set_opening_button.clicked.connect(self.set_opening_balance)
+        opening_input_row.addWidget(self.set_opening_button)
+        opening_layout.addLayout(opening_input_row)
+
+        self.opening_error_label = QLabel()
+        self.opening_error_label.setStyleSheet("color: #ff7777; font-size: 13px;")
+        self.opening_error_label.hide()
+        opening_layout.addWidget(self.opening_error_label)
+
+        edit_row = QHBoxLayout()
+        self.edit_donations_button = QPushButton("Edit Donations")
+        self.edit_expenses_button = QPushButton("Edit Expenses")
+        self.edit_cash_count_button = QPushButton("Edit Cash Count")
+        for button, page in (
+            (self.edit_donations_button, "donations"),
+            (self.edit_expenses_button, "expenses"),
+            (self.edit_cash_count_button, "cash_count"),
+        ):
+            button.setStyleSheet(SECONDARY_BUTTON)
+            button.clicked.connect(self._page_navigation(page))
+            edit_row.addWidget(button)
+        edit_row.addStretch()
+
+        self.pdf_view = QPdfView()
+        self.pdf_view.setObjectName("report_pdf_preview")
+        self.pdf_view.setDocument(self.pdf_document)
+        self.pdf_view.setPageMode(QPdfView.PageMode.MultiPage)
+        self.pdf_view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+        self.pdf_view.setStyleSheet(
+            "QPdfView { background-color: #242424; border: 1px solid #484848; }"
+        )
+
+        self.preview_error_label = QLabel()
+        self.preview_error_label.setStyleSheet(
+            "font-size: 15px; color: #ff7777; padding: 18px;"
+        )
+        self.preview_error_label.setWordWrap(True)
+        self.preview_error_label.hide()
 
         back_button = QPushButton("Back")
         back_button.setStyleSheet(SECONDARY_BUTTON)
@@ -91,32 +108,23 @@ class ReportSummaryPage(QWidget):
             lambda: self.app_window.show_page("cash_count")
         )
 
-        donations_button = QPushButton("Donations")
-        donations_button.setStyleSheet(SECONDARY_BUTTON)
-        donations_button.clicked.connect(
-            lambda: self.app_window.show_page("donations")
-        )
-
-        save_draft_button = QPushButton("Save Draft")
-        save_draft_button.setStyleSheet(PRIMARY_BUTTON)
-        save_draft_button.clicked.connect(self.app_window.save_current_draft)
-
-        export_button = QPushButton("Export PDF")
-        export_button.setStyleSheet(PRIMARY_BUTTON)
-        export_button.clicked.connect(self.export_pdf)
-
         self.reports_folder_button = QPushButton("Reports Folder")
         self.reports_folder_button.setStyleSheet(SECONDARY_BUTTON)
         self.reports_folder_button.setToolTip(
             "Choose or change the default Reports folder"
         )
-        self.reports_folder_button.clicked.connect(
-            self.change_reports_folder
-        )
+        self.reports_folder_button.clicked.connect(self.change_reports_folder)
+
+        save_draft_button = QPushButton("Save Draft")
+        save_draft_button.setStyleSheet(PRIMARY_BUTTON)
+        save_draft_button.clicked.connect(self.save_draft)
+
+        export_button = QPushButton("Save PDF")
+        export_button.setStyleSheet(PRIMARY_BUTTON)
+        export_button.clicked.connect(self.export_pdf)
 
         navigation_row = QHBoxLayout()
         navigation_row.addWidget(back_button)
-        navigation_row.addWidget(donations_button)
         navigation_row.addStretch()
         navigation_row.addWidget(self.status_label)
         navigation_row.addWidget(self.reports_folder_button)
@@ -125,15 +133,15 @@ class ReportSummaryPage(QWidget):
         self._update_reports_folder_tooltip()
 
         layout = QVBoxLayout()
-        layout.setContentsMargins(100, 55, 100, 55)
-        layout.setSpacing(16)
+        layout.setContentsMargins(28, 22, 28, 22)
+        layout.setSpacing(10)
         layout.addWidget(title)
         layout.addWidget(self.date_label)
         layout.addWidget(opening_card)
-        layout.addWidget(summary_card)
-        layout.addStretch()
+        layout.addLayout(edit_row)
+        layout.addWidget(self.pdf_view, 1)
+        layout.addWidget(self.preview_error_label)
         layout.addLayout(navigation_row)
-
         self.setLayout(layout)
 
     def update_save_status(self, dirty):
@@ -151,34 +159,39 @@ class ReportSummaryPage(QWidget):
     def parse_opening_balance(self, text):
         text = text.strip()
         if not text:
-            raise ValueError("Enter an opening balance.")
+            return None
         if not re.fullmatch(r"[+-]?\d+(?:\.\d{1,2})?", text):
             raise ValueError(
                 "Enter a valid opening balance with no more than two decimal places."
             )
         try:
             amount = Decimal(text)
-        except InvalidOperation:
-            raise ValueError("Enter a valid opening balance.")
-
-        cents = int(amount * 100)
-        if cents == 0 and text.startswith("-"):
-            cents = 0
-        return cents
+        except InvalidOperation as error:
+            raise ValueError("Enter a valid opening balance.") from error
+        return int(amount * 100)
 
     def set_opening_balance(self):
         try:
             cents = self.parse_opening_balance(self.opening_input.text())
         except ValueError as error:
-            QMessageBox.warning(self, "Invalid Opening Balance", str(error))
+            self.opening_error_label.setText(str(error))
+            self.opening_error_label.show()
             self.opening_input.setFocus()
-            return
+            return False
 
-        self.app_window.set_opening_balance_cents(cents)
-        self.app_window.mark_current_draft_dirty()
-        self.refresh_summary()
+        self.opening_error_label.clear()
+        self.opening_error_label.hide()
+        if cents != self.app_window.get_opening_balance_cents():
+            self.app_window.set_opening_balance_cents(cents)
+            self.app_window.mark_current_draft_dirty()
+        self.refresh_preview()
+        return True
 
-    def update_date(self, report_date, entries=None):
+    def save_draft(self):
+        if self.set_opening_balance():
+            self.app_window.save_current_draft()
+
+    def update_date(self, report_date):
         formatted_date = report_date.toString("MMMM d, yyyy")
         self.date_label.setText(f"Report date: {formatted_date}")
         opening_cents = self.app_window.get_opening_balance_cents()
@@ -191,6 +204,8 @@ class ReportSummaryPage(QWidget):
                 f"{sign}{absolute // 100}.{absolute % 100:02d}"
             )
 
+        self.opening_error_label.clear()
+        self.opening_error_label.hide()
         current_key = self.app_window.current_draft_key
         dirty = bool(
             self.app_window.report_drafts.get(current_key, {}).get(
@@ -198,47 +213,20 @@ class ReportSummaryPage(QWidget):
             )
         )
         self.update_save_status(dirty)
-        self.refresh_summary()
+        self.refresh_preview()
 
-    def refresh_summary(self):
-        summary = self.get_summary_data()
-        opening_cents = summary["opening_balance_cents"]
+    def _page_navigation(self, page_name):
+        def navigate():
+            self.app_window.show_page(page_name)
 
-        if opening_cents is None:
-            self.opening_value.setText("Opening Balance: —")
-            self.closing_value.setText("Closing Balance: unavailable")
-        else:
-            self.opening_value.setText(
-                f"Opening Balance: {summary['opening_balance']}"
-            )
-            self.closing_value.setText(
-                f"Closing Balance: {summary['closing_balance']}"
-            )
-
-        self.donations_value.setText(
-            f"Total Donations: {summary['total_donations']}"
-        )
-        for category, label, _denominations in CASH_COUNT_CATEGORIES:
-            self.cash_count_values[category].setText(
-                f"{label}: {summary['cash_count_totals'][category]}"
-            )
-        self.total_income_value.setText(
-            f"Total Income: {summary['total_income']}"
-        )
-        self.expenses_value.setText(
-            f"Total Expenses: {summary['total_expenses']}"
-        )
-        self.net_value.setText(
-            f"Net Activity: {summary['net_activity']}"
-        )
+        return navigate
 
     def get_summary_data(self):
         opening_cents = self.app_window.get_opening_balance_cents()
         donations = self.app_window.get_current_draft_entries()
         expenses = self.app_window.get_current_expense_entries()
-        cash_totals = cash_count_totals(
-            self.app_window.get_current_cash_counts()
-        )
+        cash_counts = self.app_window.get_current_cash_counts()
+        cash_totals = cash_count_totals(cash_counts)
         donation_total = sum(entry["amount_cents"] for entry in donations)
         expense_total = sum(entry["amount_cents"] for entry in expenses)
         total_income = donation_total + sum(cash_totals.values())
@@ -246,6 +234,28 @@ class ReportSummaryPage(QWidget):
         closing = (
             opening_cents + net if opening_cents is not None else None
         )
+        cash_count_breakdowns = []
+        for category, label, denominations in CASH_COUNT_CATEGORIES:
+            category_counts = cash_counts[category]
+            cash_count_breakdowns.append(
+                {
+                    "category": category,
+                    "label": label,
+                    "rows": [
+                        {
+                            "denomination": denomination,
+                            "quantity": category_counts[denomination],
+                            "total": format_cents(
+                                category_counts[denomination]
+                                * denomination
+                                * 100
+                            ),
+                        }
+                        for denomination in denominations
+                    ],
+                    "total": format_cents(cash_totals[category]),
+                }
+            )
 
         return {
             "report_date": self.app_window.selected_report_date.toString(
@@ -255,18 +265,19 @@ class ReportSummaryPage(QWidget):
             "opening_balance": (
                 format_cents(opening_cents)
                 if opening_cents is not None
-                else "Unavailable"
+                else None
             ),
             "total_donations": format_cents(donation_total),
             "cash_count_totals": {
                 category: format_cents(total_cents)
                 for category, total_cents in cash_totals.items()
             },
+            "cash_count_breakdowns": cash_count_breakdowns,
             "total_income": format_cents(total_income),
             "total_expenses": format_cents(expense_total),
             "net_activity": format_cents(net),
             "closing_balance": (
-                format_cents(closing) if closing is not None else "Unavailable"
+                format_cents(closing) if closing is not None else None
             ),
             "donations": [
                 {
@@ -282,11 +293,41 @@ class ReportSummaryPage(QWidget):
             "expenses": [
                 {
                     "amount": format_cents(entry["amount_cents"]),
-                    "description": entry["description"],
+                    "description": entry.get("description", ""),
                 }
                 for entry in expenses
             ],
         }
+
+    def refresh_preview(self):
+        try:
+            pdf_data = generate_report_pdf(self.get_summary_data())
+            self.pdf_document.close()
+            self._preview_buffer.close()
+            self._preview_buffer.setData(QByteArray(pdf_data))
+            if not self._preview_buffer.open(
+                QIODevice.OpenModeFlag.ReadOnly
+            ):
+                raise OSError("Could not open the in-memory PDF preview.")
+            self.pdf_document.load(self._preview_buffer)
+            if self.pdf_document.status() == QPdfDocument.Status.Error:
+                raise RuntimeError(
+                    f"Could not load generated PDF preview: "
+                    f"{self.pdf_document.error()}"
+                )
+            if self.pdf_document.pageCount() < 1:
+                raise RuntimeError("The generated PDF preview contains no pages.")
+        except (OSError, RuntimeError) as error:
+            self.pdf_view.hide()
+            self.preview_error_label.setText(
+                f"Could not generate the report preview:\n{error}"
+            )
+            self.preview_error_label.show()
+            return
+
+        self.preview_error_label.clear()
+        self.preview_error_label.hide()
+        self.pdf_view.show()
 
     def _reports_settings(self):
         return QSettings(
@@ -351,13 +392,7 @@ class ReportSummaryPage(QWidget):
         self._choose_reports_base_folder()
 
     def export_pdf(self):
-        if self.app_window.get_opening_balance_cents() is None:
-            QMessageBox.warning(
-                self,
-                "Opening Balance Required",
-                "Set a valid opening balance before exporting the report.",
-            )
-            self.opening_input.setFocus()
+        if not self.set_opening_balance():
             return
 
         base_folder = self._reports_base_folder()
@@ -375,9 +410,9 @@ class ReportSummaryPage(QWidget):
             / report_date.toString("MM")
             / f"Balance-Report-{date_key}.pdf"
         )
-        file_path, _selected_filter = QFileDialog.getSaveFileName(
+        file_path, _ = QFileDialog.getSaveFileName(
             self,
-            "Export Report as PDF",
+            "Save Report as PDF",
             suggested_path,
             "PDF files (*.pdf)",
         )

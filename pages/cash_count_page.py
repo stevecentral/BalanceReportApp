@@ -216,7 +216,7 @@ class CashCountPage(QWidget):
         save_draft_button.setStyleSheet(PRIMARY_BUTTON)
         save_draft_button.clicked.connect(self.app_window.save_current_draft)
 
-        review_button = QPushButton("Review Report")
+        review_button = QPushButton("Return to Preview")
         review_button.setStyleSheet(PRIMARY_BUTTON)
         review_button.clicked.connect(self.open_report_summary)
 
@@ -315,9 +315,6 @@ class CashCountPage(QWidget):
         )
 
     def open_report_summary(self):
-        self.app_window.pages["report_summary"].update_date(
-            self.app_window.selected_report_date
-        )
         self.app_window.show_page("report_summary")
 
     def eventFilter(self, watched, event):

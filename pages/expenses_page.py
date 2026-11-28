@@ -97,6 +97,12 @@ class ExpensesPage(QWidget):
         self.remove_button.setStyleSheet(SECONDARY_BUTTON)
         self.remove_button.clicked.connect(self.remove_selected_entry)
 
+        preview_button = QPushButton("Return to Preview")
+        preview_button.setStyleSheet(SECONDARY_BUTTON)
+        preview_button.clicked.connect(
+            lambda: self.app_window.show_page("report_summary")
+        )
+
         donations_button = QPushButton("Back to Donations")
         donations_button.setStyleSheet(SECONDARY_BUTTON)
         donations_button.clicked.connect(
@@ -117,6 +123,7 @@ class ExpensesPage(QWidget):
         table_button_row.addWidget(self.edit_button)
         table_button_row.addWidget(self.remove_button)
         table_button_row.addStretch()
+        table_button_row.addWidget(preview_button)
 
         summary_card = QFrame()
         summary_card.setStyleSheet(CARD)

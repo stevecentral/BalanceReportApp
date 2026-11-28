@@ -60,6 +60,10 @@ class MainWindow(QMainWindow):
             self.pages["expenses"].refresh_table()
         elif page_name == "cash_count":
             self.pages["cash_count"].refresh_counts()
+        elif page_name == "report_summary":
+            self.pages["report_summary"].update_date(
+                self.selected_report_date
+            )
         self.page_stack.setCurrentWidget(self.pages[page_name])
 
     def start_report(self, report_date):
@@ -121,7 +125,6 @@ class MainWindow(QMainWindow):
             report_date,
             self.report_drafts[draft_key]["cash_counts"],
         )
-        self.pages["report_summary"].update_date(report_date)
 
     def get_current_draft_entries(self):
         if self.current_draft_key is None:

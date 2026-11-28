@@ -140,6 +140,12 @@ class DonationsPage(QWidget):
         self.remove_button.setStyleSheet(SECONDARY_BUTTON)
         self.remove_button.clicked.connect(self.remove_selected_entry)
 
+        preview_button = QPushButton("Return to Preview")
+        preview_button.setStyleSheet(SECONDARY_BUTTON)
+        preview_button.clicked.connect(
+            lambda: self.app_window.show_page("report_summary")
+        )
+
         back_button = QPushButton("Back")
         back_button.setStyleSheet(SECONDARY_BUTTON)
         back_button.clicked.connect(
@@ -167,6 +173,7 @@ class DonationsPage(QWidget):
         table_button_row.addStretch()
         table_button_row.addWidget(total_label)
         table_button_row.addWidget(self.total_value)
+        table_button_row.addWidget(preview_button)
 
         navigation_row = QHBoxLayout()
         navigation_row.addWidget(back_button)
