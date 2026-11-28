@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -41,20 +42,24 @@ class CashCountPage(QWidget):
         self.status_label.setStyleSheet("font-size: 14px; color: #bdbdbd;")
 
         content = QWidget()
-        content_layout = QVBoxLayout(content)
+        content_layout = QHBoxLayout(content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(12)
 
         for category, label, denominations in CASH_COUNT_CATEGORIES:
             category_card = QFrame()
             category_card.setStyleSheet(CARD)
+            category_card.setMinimumWidth(292)
             card_layout = QVBoxLayout(category_card)
-            card_layout.setContentsMargins(18, 14, 18, 14)
+            card_layout.setContentsMargins(8, 12, 8, 12)
             card_layout.setSpacing(8)
 
             category_label = QLabel(label)
             category_label.setStyleSheet(
                 "font-size: 16px; font-weight: 600;"
+            )
+            category_label.setSizePolicy(
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
             )
             card_layout.addWidget(category_label)
 
@@ -64,39 +69,68 @@ class CashCountPage(QWidget):
                 ["Quantity", "Denomination", "Row Total"]
             )
             table.horizontalHeader().setSectionResizeMode(
-                0, QHeaderView.ResizeMode.ResizeToContents
+                0, QHeaderView.ResizeMode.Fixed
             )
             table.horizontalHeader().setSectionResizeMode(
-                1, QHeaderView.ResizeMode.ResizeToContents
+                1, QHeaderView.ResizeMode.Fixed
             )
             table.horizontalHeader().setSectionResizeMode(
                 2, QHeaderView.ResizeMode.Stretch
             )
+            table.setColumnWidth(0, 88)
+            table.setColumnWidth(1, 104)
+            table.setMinimumWidth(280)
             table.verticalHeader().setVisible(False)
-            table.verticalHeader().setDefaultSectionSize(34)
+            table.verticalHeader().setDefaultSectionSize(38)
+            table.verticalHeader().setMinimumSectionSize(38)
             table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
             table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
             table.setAlternatingRowColors(True)
             table.setStyleSheet(TABLE)
-            table.setFixedHeight((len(denominations) + 1) * 34 + 32)
+            table.setHorizontalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            )
+            table.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            )
+            table.setFixedHeight(
+                (len(denominations) + 1) * 38
+                + table.horizontalHeader().sizeHint().height()
+                + 2 * table.frameWidth()
+            )
 
             self.quantity_inputs[category] = {}
             for row, denomination in enumerate(denominations):
                 quantity_input = QSpinBox()
                 quantity_input.setRange(0, 2_147_483_647)
+                quantity_input.setValue(0)
                 quantity_input.setButtonSymbols(
                     QSpinBox.ButtonSymbols.NoButtons
                 )
                 quantity_input.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                quantity_input.setMinimumWidth(100)
-                quantity_input.setStyleSheet(
-                    "QSpinBox {"
+                quantity_input.setMinimumWidth(0)
+                quantity_input.setFixedHeight(30)
+                quantity_input.setFrame(False)
+                quantity_input.lineEdit().setStyleSheet(
+                    "QLineEdit {"
                     "background-color: #383838;"
-                    "color: #f2f2f2;"
-                    "border: 1px solid #585858;"
-                    "border-radius: 6px;"
-                    "padding: 3px 6px;"
+                    "color: #ffffff;"
+                    "border: 1px solid #686868;"
+                    "border-radius: 5px;"
+                    "padding: 0px 2px;"
+                    "font-size: 13px;"
+                    "selection-background-color: #596f8a;"
+                    "selection-color: #ffffff;"
                     "}"
+                    "QLineEdit:focus {"
+                    "border: 2px solid #f0b36a;"
+                    "}"
+                )
+                quantity_input.lineEdit().setAlignment(
+                    Qt.AlignmentFlag.AlignCenter
+                )
+                quantity_input.lineEdit().setText(
+                    str(quantity_input.value())
                 )
                 quantity_input.setObjectName(
                     f"{category}_{denomination}_quantity"
@@ -155,15 +189,21 @@ class CashCountPage(QWidget):
             )
             table.setItem(total_row, 2, category_total_item)
             card_layout.addWidget(table)
-            content_layout.addWidget(category_card)
+            card_layout.addStretch()
+            content_layout.addWidget(category_card, 1)
             self.tables[category] = table
-
-        content_layout.addStretch()
 
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        scroll_area.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
         scroll_area.setWidget(content)
+        self.scroll_area = scroll_area
 
         back_button = QPushButton("Back to Expenses")
         self.back_button = back_button
@@ -188,7 +228,7 @@ class CashCountPage(QWidget):
         navigation_row.addWidget(review_button)
 
         layout = QVBoxLayout()
-        layout.setContentsMargins(100, 55, 100, 55)
+        layout.setContentsMargins(28, 32, 28, 32)
         layout.setSpacing(16)
         layout.addWidget(title)
         layout.addWidget(self.date_label)
@@ -308,6 +348,8 @@ class CashCountPage(QWidget):
                     return super().eventFilter(watched, event)
 
                 self._normalize_cleared_input(quantity_input)
+                if isinstance(target, QSpinBox):
+                    self.scroll_area.ensureWidgetVisible(target, 8, 8)
                 target.setFocus(Qt.FocusReason.TabFocusReason)
                 if isinstance(target, QSpinBox):
                     target.lineEdit().setFocus(Qt.FocusReason.TabFocusReason)
