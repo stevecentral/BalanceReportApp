@@ -232,7 +232,11 @@ class ReportSummaryPage(QWidget):
             "donations": [
                 {
                     "amount": format_cents(entry["amount_cents"]),
-                    "description": entry["description"],
+                    "donor_name": (
+                        entry.get("donor_name")
+                        or entry.get("description", "")
+                    ),
+                    "description": entry.get("description", ""),
                 }
                 for entry in donations
             ],

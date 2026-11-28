@@ -1,6 +1,15 @@
 import os
+import re
 import sqlite3
 from pathlib import Path
+
+
+def normalize_donor_name(name):
+    return re.sub(r"\s+", " ", name).strip()
+
+
+def donor_name_key(name):
+    return normalize_donor_name(name).casefold()
 
 
 def default_database_path():
@@ -34,14 +43,22 @@ class DraftRepository:
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
 
+                CREATE TABLE IF NOT EXISTS donors (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    display_name TEXT NOT NULL,
+                    normalized_name TEXT NOT NULL UNIQUE
+                );
+
                 CREATE TABLE IF NOT EXISTS donation_entries (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     date_key TEXT NOT NULL,
                     position INTEGER NOT NULL,
                     amount_cents INTEGER NOT NULL,
                     description TEXT NOT NULL DEFAULT '',
+                    donor_id INTEGER,
                     FOREIGN KEY (date_key) REFERENCES report_drafts(date_key)
-                        ON DELETE CASCADE
+                        ON DELETE CASCADE,
+                    FOREIGN KEY (donor_id) REFERENCES donors(id)
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_donation_entries_draft_position
@@ -70,15 +87,28 @@ class DraftRepository:
                     "ALTER TABLE report_drafts "
                     "ADD COLUMN opening_balance_cents INTEGER"
                 )
+            donation_columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(donation_entries)")
+            }
+            if "donor_id" not in donation_columns:
+                connection.execute(
+                    "ALTER TABLE donation_entries "
+                    "ADD COLUMN donor_id INTEGER REFERENCES donors(id)"
+                )
 
     def load_draft(self, date_key):
         with self._connect() as connection:
             donation_rows = connection.execute(
                 """
-                SELECT amount_cents, description
+                SELECT donation_entries.amount_cents,
+                       donation_entries.description,
+                       donation_entries.donor_id,
+                       donors.display_name
                 FROM donation_entries
-                WHERE date_key = ?
-                ORDER BY position ASC
+                LEFT JOIN donors ON donors.id = donation_entries.donor_id
+                WHERE donation_entries.date_key = ?
+                ORDER BY donation_entries.position ASC
                 """,
                 (date_key,),
             ).fetchall()
@@ -102,8 +132,13 @@ class DraftRepository:
 
         return {
             "donations": [
-                {"amount_cents": amount_cents, "description": description}
-                for amount_cents, description in donation_rows
+                {
+                    "amount_cents": amount_cents,
+                    "description": description,
+                    "donor_id": donor_id,
+                    "donor_name": donor_name or "",
+                }
+                for amount_cents, description, donor_id, donor_name in donation_rows
             ],
             "expenses": [
                 {"amount_cents": amount_cents, "description": description}
@@ -124,6 +159,48 @@ class DraftRepository:
                 """
             ).fetchall()
         return [row[0] for row in rows]
+
+    def list_donors(self):
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, display_name
+                FROM donors
+                ORDER BY display_name COLLATE NOCASE, display_name
+                """
+            ).fetchall()
+        return [
+            {"donor_id": donor_id, "display_name": display_name}
+            for donor_id, display_name in rows
+        ]
+
+    def list_donor_totals(self, year):
+        start_date = f"{int(year):04d}-01-01"
+        end_date = f"{int(year) + 1:04d}-01-01"
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT donors.id, donors.display_name,
+                       COALESCE(SUM(donation_entries.amount_cents), 0)
+                FROM donors
+                LEFT JOIN donation_entries
+                    ON donation_entries.donor_id = donors.id
+                   AND donation_entries.date_key >= ?
+                   AND donation_entries.date_key < ?
+                GROUP BY donors.id, donors.display_name
+                ORDER BY donors.display_name COLLATE NOCASE,
+                         donors.display_name
+                """,
+                (start_date, end_date),
+            ).fetchall()
+        return [
+            {
+                "donor_id": donor_id,
+                "display_name": display_name,
+                "total_cents": total_cents,
+            }
+            for donor_id, display_name, total_cents in rows
+        ]
 
     def save_draft(
         self,
@@ -161,23 +238,46 @@ class DraftRepository:
                     (date_key,),
                 )
 
-                connection.executemany(
-                    """
-                    INSERT INTO donation_entries(
-                        date_key, position, amount_cents, description
+                for position, entry in enumerate(donations):
+                    donor_name = normalize_donor_name(
+                        entry.get("donor_name", "")
                     )
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    [
+                    donor_id = entry.get("donor_id")
+                    if donor_name:
+                        normalized_name = donor_name_key(donor_name)
+                        connection.execute(
+                            """
+                            INSERT OR IGNORE INTO donors(
+                                display_name, normalized_name
+                            )
+                            VALUES (?, ?)
+                            """,
+                            (donor_name, normalized_name),
+                        )
+                        donor_id = connection.execute(
+                            """
+                            SELECT id FROM donors
+                            WHERE normalized_name = ?
+                            """,
+                            (normalized_name,),
+                        ).fetchone()[0]
+
+                    connection.execute(
+                        """
+                        INSERT INTO donation_entries(
+                            date_key, position, amount_cents, description,
+                            donor_id
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
                         (
                             date_key,
                             position,
                             entry["amount_cents"],
-                            entry["description"],
-                        )
-                        for position, entry in enumerate(donations)
-                    ],
-                )
+                            entry.get("description", ""),
+                            donor_id,
+                        ),
+                    )
 
                 connection.execute(
                     "DELETE FROM expense_entries WHERE date_key = ?",

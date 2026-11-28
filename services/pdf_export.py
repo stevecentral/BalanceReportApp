@@ -99,9 +99,9 @@ def _write_pdf(path, report):
         y += 18
 
         amount_width = 115
-        description_width = content_width - amount_width
+        detail_width = content_width - amount_width
 
-        def draw_table_header(section_title):
+        def draw_table_header(section_title, detail_label, amount_first):
             nonlocal y
             if y + 58 > bottom:
                 writer.newPage()
@@ -116,60 +116,98 @@ def _write_pdf(path, report):
             y += 28
 
             painter.setFont(table_header_font)
-            painter.drawText(
-                QRect(left, y, amount_width, 24),
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                "Amount",
-            )
-            painter.drawText(
-                QRect(left + amount_width + 10, y, description_width - 10, 24),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                "Description",
-            )
+            if amount_first:
+                painter.drawText(
+                    QRect(left, y, amount_width, 24),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    "Amount",
+                )
+                painter.drawText(
+                    QRect(left + amount_width + 10, y, detail_width - 10, 24),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    detail_label,
+                )
+            else:
+                painter.drawText(
+                    QRect(left, y, detail_width - 10, 24),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    detail_label,
+                )
+                painter.drawText(
+                    QRect(left + detail_width, y, amount_width, 24),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    "Amount",
+                )
             y += 25
             painter.drawLine(left, y, right, y)
             y += 7
 
-        def draw_entries(section_title, entries):
+        def draw_entries(section_title, entries, detail_label, detail_key, amount_first):
             nonlocal y
-            draw_table_header(section_title)
+            draw_table_header(section_title, detail_label, amount_first)
 
             if not entries:
-                entries_to_draw = [{"amount": "", "description": "No entries"}]
+                entries_to_draw = [{"amount": "", detail_key: "No entries"}]
             else:
                 entries_to_draw = entries
 
             for entry in entries_to_draw:
-                description = entry["description"] or "—"
-                available_width = description_width - 12
-                description_rect = metrics.boundingRect(
+                detail = (
+                    entry.get(detail_key)
+                    or entry.get("description", "")
+                    or "—"
+                )
+                available_width = detail_width - 12
+                detail_rect = metrics.boundingRect(
                     0,
                     0,
                     available_width,
                     100000,
                     int(Qt.TextFlag.TextWordWrap),
-                    description,
+                    detail,
                 )
-                row_height = max(25, description_rect.height() + 8)
+                row_height = max(25, detail_rect.height() + 8)
 
                 if y + row_height > bottom:
                     writer.newPage()
                     y = top
-                    draw_table_header(section_title)
+                    draw_table_header(section_title, detail_label, amount_first)
 
                 painter.setFont(amount_font)
+                if amount_first:
+                    amount_rect = QRect(left, y, amount_width, row_height)
+                    detail_rect = QRect(
+                        left + amount_width + 10,
+                        y,
+                        available_width,
+                        row_height,
+                    )
+                else:
+                    detail_rect = QRect(
+                        left,
+                        y,
+                        available_width,
+                        row_height,
+                    )
+                    amount_rect = QRect(
+                        left + detail_width,
+                        y,
+                        amount_width,
+                        row_height,
+                    )
+                painter.setFont(amount_font)
                 painter.drawText(
-                    QRect(left, y, amount_width, row_height),
+                    amount_rect,
                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
-                    entry["amount"],
+                    entry.get("amount", ""),
                 )
                 painter.setFont(body_font)
                 painter.drawText(
-                    QRect(left + amount_width + 10, y, available_width, row_height),
+                    detail_rect,
                     Qt.AlignmentFlag.AlignLeft
                     | Qt.AlignmentFlag.AlignTop
                     | Qt.TextFlag.TextWordWrap,
-                    description,
+                    detail,
                 )
                 y += row_height
                 painter.drawLine(left, y, right, y)
@@ -177,7 +215,19 @@ def _write_pdf(path, report):
 
             y += 18
 
-        draw_entries("Donations", report["donations"])
-        draw_entries("Expenses", report["expenses"])
+        draw_entries(
+            "Donations",
+            report["donations"],
+            "Donor Name",
+            "donor_name",
+            False,
+        )
+        draw_entries(
+            "Expenses",
+            report["expenses"],
+            "Description",
+            "description",
+            True,
+        )
     finally:
         painter.end()

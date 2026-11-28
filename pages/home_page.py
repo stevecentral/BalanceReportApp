@@ -40,6 +40,9 @@ class HomePage(QWidget):
         saved_reports_button.clicked.connect(
             lambda: self.app_window.show_page("saved_reports")
         )
+        donor_records_button.clicked.connect(
+            lambda: self.app_window.show_page("donor_records")
+        )
 
         layout = QVBoxLayout()
         layout.setContentsMargins(250, 120, 250, 120)

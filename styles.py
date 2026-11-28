@@ -21,7 +21,7 @@ QPushButton:pressed {
 SECONDARY_BUTTON = PRIMARY_BUTTON
 
 DATE_INPUT = """
-QDateEdit {
+QLineEdit {
     background-color: #383838;
     color: #f2f2f2;
     border: 1px solid #585858;

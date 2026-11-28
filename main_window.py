@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 
 from database.draft_repository import DraftRepository
 from pages.donations_page import DonationsPage
+from pages.donor_records_page import DonorRecordsPage
 from pages.expenses_page import ExpensesPage
 from pages.home_page import HomePage
 from pages.report_setup_page import ReportSetupPage
@@ -34,6 +35,7 @@ class MainWindow(QMainWindow):
             "home": HomePage(self),
             "report_setup": ReportSetupPage(self),
             "donations": DonationsPage(self),
+            "donor_records": DonorRecordsPage(self),
             "expenses": ExpensesPage(self),
             "report_summary": ReportSummaryPage(self),
             "saved_reports": SavedReportsPage(self),
@@ -47,6 +49,10 @@ class MainWindow(QMainWindow):
     def show_page(self, page_name):
         if page_name == "saved_reports":
             self.pages["saved_reports"].refresh()
+        elif page_name == "donations":
+            self.pages["donations"].refresh_donor_suggestions()
+        elif page_name == "donor_records":
+            self.pages["donor_records"].refresh()
         elif page_name == "expenses":
             self.pages["expenses"].refresh_table()
         self.page_stack.setCurrentWidget(self.pages[page_name])
@@ -168,6 +174,7 @@ class MainWindow(QMainWindow):
             return False
 
         self.mark_current_draft_saved()
+        self.pages["donations"].refresh_donor_suggestions()
         return True
 
     def closeEvent(self, event):

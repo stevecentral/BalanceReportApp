@@ -1,9 +1,10 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QStringListModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCompleter,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from database.draft_repository import normalize_donor_name
 from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE, TEXT_INPUT
 
 
@@ -70,18 +72,29 @@ class DonationsPage(QWidget):
         entry_layout.setContentsMargins(20, 18, 20, 18)
         entry_layout.setSpacing(10)
 
+        donor_label = QLabel("Donor Name")
+        donor_label.setStyleSheet("font-size: 14px; font-weight: 600;")
         amount_label = QLabel("Amount")
         amount_label.setStyleSheet("font-size: 14px; font-weight: 600;")
-        description_label = QLabel("Description (optional)")
-        description_label.setStyleSheet("font-size: 14px; font-weight: 600;")
+
+        self.donor_input = QLineEdit()
+        self.donor_input.setPlaceholderText("Enter donor name")
+        self.donor_input.setStyleSheet(TEXT_INPUT)
+        self.donor_input.setObjectName("donor_name_input")
 
         self.amount_input = QLineEdit()
         self.amount_input.setPlaceholderText("0.00")
         self.amount_input.setStyleSheet(TEXT_INPUT)
 
-        self.description_input = QLineEdit()
-        self.description_input.setPlaceholderText("Optional note")
-        self.description_input.setStyleSheet(TEXT_INPUT)
+        self.donor_completer_model = QStringListModel(self)
+        self.donor_completer = QCompleter(self.donor_completer_model, self)
+        self.donor_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.donor_completer.setFilterMode(Qt.MatchFlag.MatchStartsWith)
+        self.donor_completer.setCompletionMode(
+            QCompleter.CompletionMode.PopupCompletion
+        )
+        self.donor_input.setCompleter(self.donor_completer)
+        self.donor_completer.activated.connect(self.select_donor_suggestion)
 
         self.save_button = QPushButton("Add Donation")
         self.save_button.setStyleSheet(PRIMARY_BUTTON)
@@ -92,10 +105,10 @@ class DonationsPage(QWidget):
         self.cancel_edit_button.clicked.connect(self.cancel_edit)
         self.cancel_edit_button.hide()
 
+        entry_layout.addWidget(donor_label)
+        entry_layout.addWidget(self.donor_input)
         entry_layout.addWidget(amount_label)
         entry_layout.addWidget(self.amount_input)
-        entry_layout.addWidget(description_label)
-        entry_layout.addWidget(self.description_input)
 
         button_row = QHBoxLayout()
         button_row.addWidget(self.save_button)
@@ -104,9 +117,13 @@ class DonationsPage(QWidget):
         entry_layout.addLayout(button_row)
 
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Amount", "Description"])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.setHorizontalHeaderLabels(["Donor Name", "Amount"])
+        self.table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+        self.table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.ResizeToContents
+        )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -179,7 +196,7 @@ class DonationsPage(QWidget):
         self.save_button.setText("Add Donation")
         self.cancel_edit_button.hide()
         self.amount_input.clear()
-        self.description_input.clear()
+        self.donor_input.clear()
         self.update_save_status(
             bool(
                 self.app_window.report_drafts.get(
@@ -204,6 +221,12 @@ class DonationsPage(QWidget):
         return format_cents(cents)
 
     def save_entry(self):
+        donor_name = normalize_donor_name(self.donor_input.text())
+        if not donor_name:
+            QMessageBox.warning(self, "Donor Name Required", "Enter a donor name.")
+            self.donor_input.setFocus()
+            return
+
         try:
             cents = self.parse_amount(self.amount_input.text())
         except ValueError as error:
@@ -213,7 +236,17 @@ class DonationsPage(QWidget):
 
         entry = {
             "amount_cents": cents,
-            "description": self.description_input.text().strip(),
+            "donor_name": donor_name,
+            "donor_id": (
+                self.entries[self.editing_index].get("donor_id")
+                if self.editing_index is not None
+                else None
+            ),
+            "description": (
+                self.entries[self.editing_index].get("description", "")
+                if self.editing_index is not None
+                else ""
+            ),
         }
 
         if self.editing_index is None:
@@ -235,19 +268,19 @@ class DonationsPage(QWidget):
         self.editing_index = row
         entry = self.entries[row]
         cents = entry["amount_cents"]
+        self.donor_input.setText(entry.get("donor_name", ""))
         self.amount_input.setText(f"{cents // 100}.{cents % 100:02d}")
-        self.description_input.setText(entry["description"])
         self.save_button.setText("Save Changes")
         self.cancel_edit_button.show()
-        self.amount_input.setFocus()
-        self.amount_input.selectAll()
+        self.donor_input.setFocus()
+        self.donor_input.selectAll()
 
     def cancel_edit(self):
         self.editing_index = None
         self.save_button.setText("Add Donation")
         self.cancel_edit_button.hide()
+        self.donor_input.clear()
         self.amount_input.clear()
-        self.description_input.clear()
 
     def remove_selected_entry(self):
         row = self.table.currentRow()
@@ -265,11 +298,29 @@ class DonationsPage(QWidget):
         self.table.setRowCount(len(self.entries))
         for row, entry in enumerate(self.entries):
             cents = entry["amount_cents"]
+            donor_name = entry.get("donor_name") or entry.get("description", "")
+            donor_item = QTableWidgetItem(donor_name)
             amount_item = QTableWidgetItem(f"{cents // 100}.{cents % 100:02d}")
-            description_item = QTableWidgetItem(entry["description"])
             amount_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(row, 0, amount_item)
-            self.table.setItem(row, 1, description_item)
+            self.table.setItem(row, 0, donor_item)
+            self.table.setItem(row, 1, amount_item)
 
         total_cents = sum(entry["amount_cents"] for entry in self.entries)
         self.total_value.setText(self.format_cents(total_cents))
+
+    def refresh_donor_suggestions(self):
+        try:
+            donors = self.app_window.draft_repository.list_donors()
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Donor Directory Error",
+                f"Could not load donor names:\n{error}",
+            )
+            return
+        self.donor_completer_model.setStringList(
+            [donor["display_name"] for donor in donors]
+        )
+
+    def select_donor_suggestion(self, donor_name):
+        self.donor_input.setText(donor_name)
