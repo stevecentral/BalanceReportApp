@@ -3,7 +3,14 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QIODevice, QMarginsF, QRect, Qt
-from PySide6.QtGui import QFont, QFontMetrics, QPageLayout, QPageSize, QPainter, QPdfWriter
+from PySide6.QtGui import (
+    QFont,
+    QFontMetrics,
+    QPageLayout,
+    QPageSize,
+    QPainter,
+    QPdfWriter,
+)
 
 from services.cash_count import CASH_COUNT_CATEGORIES
 
@@ -18,11 +25,12 @@ def export_report_pdf(destination, report):
     os.close(file_descriptor)
 
     try:
-        _write_pdf(temporary_path, report)
+        scale = _write_pdf(temporary_path, report)
         with open(temporary_path, "rb") as pdf_file:
             if pdf_file.read(5) != b"%PDF-":
                 raise OSError("PDF generation did not produce a valid PDF file.")
         os.replace(temporary_path, destination_path)
+        return scale
     finally:
         if os.path.exists(temporary_path):
             os.remove(temporary_path)
@@ -34,22 +42,35 @@ def generate_report_pdf(report):
         raise OSError("Could not open the in-memory PDF buffer.")
 
     try:
-        _write_pdf(buffer, report)
+        scale = _write_pdf(buffer, report)
         pdf_data = bytes(buffer.data())
     finally:
         buffer.close()
 
     if pdf_data[:5] != b"%PDF-":
         raise OSError("PDF generation did not produce a valid PDF file.")
-    return pdf_data
+    return pdf_data, scale
+
+
+def _wrapped_height(metrics, text, width):
+    bounds = metrics.boundingRect(
+        0,
+        0,
+        max(1, width - 8),
+        1000000,
+        int(Qt.TextFlag.TextWrapAnywhere),
+        text,
+    )
+    return max(16, bounds.height() + 4)
 
 
 def _write_pdf(destination, report):
     writer = QPdfWriter(destination)
     writer.setResolution(96)
-    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    writer.setPageSize(QPageSize(QPageSize.PageSizeId.Letter))
+    writer.setPageOrientation(QPageLayout.Orientation.Landscape)
     writer.setPageMargins(
-        QMarginsF(18, 18, 18, 18),
+        QMarginsF(9, 9, 9, 9),
         QPageLayout.Unit.Millimeter,
     )
 
@@ -60,292 +81,371 @@ def _write_pdf(destination, report):
     try:
         painter.setPen(Qt.GlobalColor.black)
         page = writer.pageLayout().paintRectPixels(writer.resolution())
-        left = page.left()
-        right = page.right()
-        top = page.top()
-        bottom = page.bottom()
         content_width = page.width()
-        y = top
 
-        title_font = QFont("Arial", 19, QFont.Weight.Bold)
-        heading_font = QFont("Arial", 13, QFont.Weight.Bold)
-        body_font = QFont("Arial", 10)
-        table_header_font = QFont("Arial", 10, QFont.Weight.Bold)
-        amount_font = QFont("Arial", 10)
-        metrics = QFontMetrics(body_font)
+        title_font = QFont("Arial", 15, QFont.Weight.Bold)
+        section_font = QFont("Arial", 10, QFont.Weight.Bold)
+        table_header_font = QFont("Arial", 8, QFont.Weight.Bold)
+        body_font = QFont("Arial", 8)
+        total_font = QFont("Arial", 10, QFont.Weight.Bold)
+        body_metrics = QFontMetrics(body_font)
+
+        donation_width = int((content_width - 12) * 0.56)
+        expense_width = content_width - donation_width - 12
+        donation_amount_width = max(60, int(donation_width * 0.19))
+        expense_amount_width = max(60, int(expense_width * 0.23))
+        donation_detail_width = donation_width - donation_amount_width
+        expense_detail_width = expense_width - expense_amount_width
+
+        def table_rows(entries, detail_key, detail_width):
+            if not entries:
+                entries = [{"amount": "", detail_key: "No entries"}]
+            return [
+                (
+                    entry.get(detail_key)
+                    or entry.get("description", "")
+                    or "—",
+                    entry.get("amount", ""),
+                    _wrapped_height(body_metrics, (
+                        entry.get(detail_key)
+                        or entry.get("description", "")
+                        or "—"
+                    ), detail_width),
+                )
+                for entry in entries
+            ]
+
+        donations = table_rows(
+            report["donations"],
+            "donor_name",
+            donation_detail_width,
+        )
+        expenses = table_rows(
+            report["expenses"],
+            "description",
+            expense_detail_width,
+        )
+
+        table_title_height = 18
+        table_header_height = 17
+        transaction_heights = (
+            table_title_height
+            + table_header_height
+            + sum(row[2] for row in donations),
+            table_title_height
+            + table_header_height
+            + sum(row[2] for row in expenses),
+        )
+        transaction_height = max(transaction_heights)
+
+        cash_title_height = 18
+        cash_header_height = 16
+        cash_row_height = 16
+        cash_table_height = max(
+            cash_title_height
+            + cash_header_height
+            + cash_row_height
+            * (len(category_definition[2]) + 1)
+            for category_definition in CASH_COUNT_CATEGORIES
+        )
+
+        top = 0
+        header_height = 27
+        transaction_group_title_height = 20
+        cash_group_title_height = 20
+        totals_height = 44
+        section_gap = 9
+        required_height = (
+            header_height
+            + section_gap
+            + transaction_group_title_height
+            + transaction_height
+            + section_gap
+            + cash_group_title_height
+            + cash_table_height
+            + section_gap
+            + totals_height
+        )
+        available_height = page.height()
+        scale = min(1.0, available_height / required_height)
+
+        painter.save()
+        painter.translate(page.left(), page.top())
+        painter.scale(scale, scale)
 
         painter.setFont(title_font)
         painter.drawText(
-            QRect(left, y, content_width, 32),
+            QRect(0, top, content_width // 2, header_height),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             "Balance Report",
         )
-        y += 38
-
-        painter.setFont(body_font)
+        painter.setFont(section_font)
         painter.drawText(
-            QRect(left, y, content_width, 22),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            QRect(content_width // 2, top, content_width // 2, header_height),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
             f"Report date: {report['report_date']}",
         )
-        y += 32
 
-        summary_rows = []
-        if report["opening_balance"] is not None:
-            summary_rows.append(
-                ("Opening Balance", report["opening_balance"])
-            )
-        summary_rows.append(("Total Donations", report["total_donations"]))
-        summary_rows.extend(
-            (label, report["cash_count_totals"][category])
-            for category, label, _ in CASH_COUNT_CATEGORIES
+        y = header_height + section_gap
+        painter.setFont(section_font)
+        painter.drawText(
+            QRect(0, y, content_width, transaction_group_title_height),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            "Donations and Expenses",
         )
-        summary_rows.extend(
-            [
-                ("Total Income", report["total_income"]),
-                ("Total Expenses", report["total_expenses"]),
-                ("Net Activity", report["net_activity"]),
-            ]
-        )
-        if report["closing_balance"] is not None:
-            summary_rows.append(
-                ("Closing Balance", report["closing_balance"])
-            )
-        label_width = content_width - 140
-        for label, amount in summary_rows:
-            painter.setFont(
-                heading_font
-                if label in ("Total Income", "Net Activity", "Closing Balance")
-                else body_font
-            )
-            height = 25
+        y += transaction_group_title_height
+
+        def draw_transaction_table(
+            x,
+            width,
+            title,
+            detail_heading,
+            detail_width,
+            amount_width,
+            rows,
+        ):
+            table_y = y
+            painter.setFont(section_font)
             painter.drawText(
-                QRect(left, y, label_width, height),
+                QRect(x, table_y, width, table_title_height),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                title,
+            )
+            header_y = table_y + table_title_height
+            painter.setFont(table_header_font)
+            painter.drawText(
+                QRect(x + 4, header_y, detail_width - 8, table_header_height),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                detail_heading,
+            )
+            painter.drawText(
+                QRect(
+                    x + detail_width,
+                    header_y,
+                    amount_width - 4,
+                    table_header_height,
+                ),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                "Amount",
+            )
+            painter.drawLine(
+                x,
+                header_y + table_header_height,
+                x + width,
+                header_y + table_header_height,
+            )
+
+            row_y = header_y + table_header_height
+            for detail, amount, row_height in rows:
+                painter.setFont(body_font)
+                painter.drawText(
+                    QRect(x + 4, row_y + 1, detail_width - 8, row_height - 2),
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter
+                    | Qt.TextFlag.TextWrapAnywhere,
+                    detail,
+                )
+                painter.drawText(
+                    QRect(
+                        x + detail_width,
+                        row_y + 1,
+                        amount_width - 4,
+                        row_height - 2,
+                    ),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    amount,
+                )
+                row_y += row_height
+                painter.drawLine(x, row_y, x + width, row_y)
+
+            painter.drawLine(x, table_y, x, row_y)
+            painter.drawLine(x + width, table_y, x + width, row_y)
+            painter.drawLine(
+                x + detail_width,
+                header_y,
+                x + detail_width,
+                row_y,
+            )
+
+        draw_transaction_table(
+            0,
+            donation_width,
+            "Donations",
+            "Donor Name",
+            donation_detail_width,
+            donation_amount_width,
+            donations,
+        )
+        draw_transaction_table(
+            donation_width + 12,
+            expense_width,
+            "Expenses",
+            "Item",
+            expense_detail_width,
+            expense_amount_width,
+            expenses,
+        )
+
+        y += transaction_height + section_gap
+        painter.setFont(section_font)
+        painter.drawText(
+            QRect(0, y, content_width, cash_group_title_height),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            "Cash Count",
+        )
+        y += cash_group_title_height
+
+        table_gap = 10
+        cash_table_width = (content_width - 2 * table_gap) // 3
+        for index, category_definition in enumerate(CASH_COUNT_CATEGORIES):
+            label = category_definition[1]
+            x = index * (cash_table_width + table_gap)
+            width = (
+                content_width - x
+                if index == 2
+                else cash_table_width
+            )
+            category_rows = report["cash_count_breakdowns"][index]["rows"]
+            total = report["cash_count_breakdowns"][index]["total"]
+            painter.setFont(section_font)
+            painter.drawText(
+                QRect(x, y, width, cash_title_height),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 label,
             )
-            painter.drawText(
-                QRect(right - 140, y, 140, height),
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                amount,
-            )
-            y += height
-        y += 18
 
-        amount_width = 115
-        detail_width = content_width - amount_width
-
-        def draw_table_header(section_title, detail_label, amount_first):
-            nonlocal y
-            if y + 58 > bottom:
-                writer.newPage()
-                y = top
-
-            painter.setFont(heading_font)
-            painter.drawText(
-                QRect(left, y, content_width, 25),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                section_title,
-            )
-            y += 28
-
-            painter.setFont(table_header_font)
-            if amount_first:
-                painter.drawText(
-                    QRect(left, y, amount_width, 24),
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                    "Amount",
-                )
-                painter.drawText(
-                    QRect(left + amount_width + 10, y, detail_width - 10, 24),
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                    detail_label,
-                )
-            else:
-                painter.drawText(
-                    QRect(left, y, detail_width - 10, 24),
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                    detail_label,
-                )
-                painter.drawText(
-                    QRect(left + detail_width, y, amount_width, 24),
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                    "Amount",
-                )
-            y += 25
-            painter.drawLine(left, y, right, y)
-            y += 7
-
-        def draw_entries(section_title, entries, detail_label, detail_key, amount_first):
-            nonlocal y
-            draw_table_header(section_title, detail_label, amount_first)
-
-            if not entries:
-                entries_to_draw = [{"amount": "", detail_key: "No entries"}]
-            else:
-                entries_to_draw = entries
-
-            for entry in entries_to_draw:
-                detail = (
-                    entry.get(detail_key)
-                    or entry.get("description", "")
-                    or "—"
-                )
-                available_width = detail_width - 12
-                detail_rect = metrics.boundingRect(
-                    0,
-                    0,
-                    available_width,
-                    100000,
-                    int(Qt.TextFlag.TextWordWrap),
-                    detail,
-                )
-                row_height = max(25, detail_rect.height() + 8)
-
-                if y + row_height > bottom:
-                    writer.newPage()
-                    y = top
-                    draw_table_header(section_title, detail_label, amount_first)
-
-                painter.setFont(amount_font)
-                if amount_first:
-                    amount_rect = QRect(left, y, amount_width, row_height)
-                    detail_rect = QRect(
-                        left + amount_width + 10,
-                        y,
-                        available_width,
-                        row_height,
-                    )
-                else:
-                    detail_rect = QRect(
-                        left,
-                        y,
-                        available_width,
-                        row_height,
-                    )
-                    amount_rect = QRect(
-                        left + detail_width,
-                        y,
-                        amount_width,
-                        row_height,
-                    )
-                painter.setFont(amount_font)
-                painter.drawText(
-                    amount_rect,
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
-                    entry.get("amount", ""),
-                )
-                painter.setFont(body_font)
-                painter.drawText(
-                    detail_rect,
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignTop
-                    | Qt.TextFlag.TextWordWrap,
-                    detail,
-                )
-                y += row_height
-                painter.drawLine(left, y, right, y)
-                y += 4
-
-            y += 18
-
-        def draw_cash_count_table(category):
-            nonlocal y
-            rows = category["rows"]
-            row_height = 25
-            table_height = (
-                28
-                + 25
-                + 8
-                + row_height * len(rows)
-                + 3
-                + row_height
-                + 14
-            )
-            if y + table_height > bottom:
-                writer.newPage()
-                y = top
-
-            painter.setFont(heading_font)
-            painter.drawText(
-                QRect(left, y, content_width, 25),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                category["label"],
-            )
-            y += 28
-
-            denomination_width = 150
-            quantity_width = 120
-            total_width = content_width - denomination_width - quantity_width
+            header_y = y + cash_title_height
+            denomination_width = int(width * 0.24)
+            quantity_width = int(width * 0.22)
+            row_total_width = width - denomination_width - quantity_width
             painter.setFont(table_header_font)
             painter.drawText(
-                QRect(left, y, denomination_width, 24),
+                QRect(x + 3, header_y, denomination_width - 3, cash_header_height),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 "Denomination",
             )
             painter.drawText(
-                QRect(left + denomination_width, y, quantity_width, 24),
+                QRect(
+                    x + denomination_width,
+                    header_y,
+                    quantity_width - 3,
+                    cash_header_height,
+                ),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 "Quantity",
             )
             painter.drawText(
-                QRect(left + denomination_width + quantity_width, y, total_width, 24),
+                QRect(
+                    x + denomination_width + quantity_width,
+                    header_y,
+                    row_total_width - 3,
+                    cash_header_height,
+                ),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 "Row Total",
             )
-            y += 25
-            painter.drawLine(left, y, right, y)
-            y += 8
-
+            row_y = header_y + cash_header_height
+            painter.drawLine(x, row_y, x + width, row_y)
             painter.setFont(body_font)
-            for row in rows:
+            for cash_row in category_rows:
+                row_height = cash_row_height
                 painter.drawText(
-                    QRect(left, y, denomination_width, row_height),
+                    QRect(
+                        x + 3,
+                        row_y,
+                        denomination_width - 3,
+                        row_height,
+                    ),
                     Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                    f"${row['denomination']}",
+                    f"${cash_row['denomination']}",
                 )
                 painter.drawText(
-                    QRect(left + denomination_width, y, quantity_width, row_height),
+                    QRect(
+                        x + denomination_width,
+                        row_y,
+                        quantity_width - 3,
+                        row_height,
+                    ),
                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                    str(row["quantity"]),
+                    str(cash_row["quantity"]),
                 )
                 painter.drawText(
-                    QRect(left + denomination_width + quantity_width, y, total_width, row_height),
+                    QRect(
+                        x + denomination_width + quantity_width,
+                        row_y,
+                        row_total_width - 3,
+                        row_height,
+                    ),
                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                    row["total"],
+                    cash_row["total"],
                 )
-                y += row_height
+                row_y += row_height
+                painter.drawLine(x, row_y, x + width, row_y)
 
-            painter.drawLine(left, y, right, y)
-            y += 3
-            painter.setFont(heading_font)
+            painter.setFont(table_header_font)
             painter.drawText(
-                QRect(left, y, denomination_width + quantity_width, row_height),
+                QRect(
+                    x + 3,
+                    row_y,
+                    denomination_width + quantity_width - 6,
+                    cash_row_height,
+                ),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 "Total",
             )
             painter.drawText(
-                QRect(left + denomination_width + quantity_width, y, total_width, row_height),
+                QRect(
+                    x + denomination_width + quantity_width,
+                    row_y,
+                    row_total_width - 3,
+                    cash_row_height,
+                ),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                category["total"],
+                total,
             )
-            y += row_height + 14
+            row_y += cash_row_height
+            painter.drawLine(x, row_y, x + width, row_y)
+            painter.drawLine(x, y, x, row_y)
+            painter.drawLine(x + width, y, x + width, row_y)
+            painter.drawLine(
+                x + denomination_width,
+                header_y,
+                x + denomination_width,
+                row_y,
+            )
+            painter.drawLine(
+                x + denomination_width + quantity_width,
+                header_y,
+                x + denomination_width + quantity_width,
+                row_y,
+            )
 
-        draw_entries(
-            "Donations",
-            report["donations"],
-            "Donor Name",
-            "donor_name",
-            False,
+        y += cash_table_height + section_gap
+        total_width = content_width // 3
+        totals = (
+            ("Total Income", report["total_income"]),
+            ("Total Expenses", report["total_expenses"]),
+            ("Net Activity", report["net_activity"]),
         )
-        draw_entries(
-            "Expenses",
-            report["expenses"],
-            "Item",
-            "description",
-            False,
-        )
-        for category in report["cash_count_breakdowns"]:
-            draw_cash_count_table(category)
+        painter.setFont(total_font)
+        painter.drawRect(QRect(0, y, content_width, totals_height))
+        for index, (label, amount) in enumerate(totals):
+            x = index * total_width
+            if index:
+                painter.drawLine(x, y, x, y + totals_height)
+            painter.drawText(
+                QRect(x + 8, y + 3, total_width - 16, 16),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
+            painter.drawText(
+                QRect(x + 8, y + 19, total_width - 16, 21),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                amount,
+            )
+
+        painter.restore()
     finally:
         painter.end()
+
+    return scale

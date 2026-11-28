@@ -1,16 +1,19 @@
-import re
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSettings, QStandardPaths
+from PySide6.QtCore import (
+    QByteArray,
+    QBuffer,
+    QIODevice,
+    QSettings,
+    QStandardPaths,
+    Qt,
+)
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
     QFileDialog,
-    QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -23,7 +26,10 @@ from services.cash_count import (
     cash_count_totals,
 )
 from services.pdf_export import export_report_pdf, generate_report_pdf
-from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TEXT_INPUT
+from styles import PRIMARY_BUTTON, SECONDARY_BUTTON
+
+
+SUBSTANTIAL_SCALE_THRESHOLD = 0.75
 
 
 class ReportSummaryPage(QWidget):
@@ -42,36 +48,6 @@ class ReportSummaryPage(QWidget):
         self.status_label = QLabel("Saved")
         self.status_label.setStyleSheet("font-size: 14px; color: #bdbdbd;")
 
-        opening_card = QFrame()
-        opening_card.setStyleSheet(CARD)
-        opening_layout = QVBoxLayout(opening_card)
-        opening_layout.setContentsMargins(18, 12, 18, 12)
-        opening_layout.setSpacing(6)
-
-        opening_input_row = QHBoxLayout()
-        opening_label = QLabel(
-            "Opening Balance (amount on hand before this report period)"
-        )
-        opening_label.setStyleSheet("font-size: 14px; font-weight: 600;")
-        self.opening_input = QLineEdit()
-        self.opening_input.setPlaceholderText("Optional, e.g. 100.00 or -25.00")
-        self.opening_input.setStyleSheet(TEXT_INPUT)
-        self.opening_input.setObjectName("opening_balance_input")
-        self.opening_input.editingFinished.connect(self.set_opening_balance)
-        opening_input_row.addWidget(opening_label)
-        opening_input_row.addWidget(self.opening_input, 1)
-
-        self.set_opening_button = QPushButton("Apply")
-        self.set_opening_button.setStyleSheet(SECONDARY_BUTTON)
-        self.set_opening_button.clicked.connect(self.set_opening_balance)
-        opening_input_row.addWidget(self.set_opening_button)
-        opening_layout.addLayout(opening_input_row)
-
-        self.opening_error_label = QLabel()
-        self.opening_error_label.setStyleSheet("color: #ff7777; font-size: 13px;")
-        self.opening_error_label.hide()
-        opening_layout.addWidget(self.opening_error_label)
-
         edit_row = QHBoxLayout()
         self.edit_donations_button = QPushButton("Edit Donations")
         self.edit_expenses_button = QPushButton("Edit Expenses")
@@ -86,11 +62,24 @@ class ReportSummaryPage(QWidget):
             edit_row.addWidget(button)
         edit_row.addStretch()
 
+        self.scale_notice_label = QLabel()
+        self.scale_notice_label.setStyleSheet(
+            "font-size: 13px; font-weight: 600; color: #f0b36a;"
+        )
+        self.scale_notice_label.setWordWrap(True)
+        self.scale_notice_label.hide()
+
         self.pdf_view = QPdfView()
         self.pdf_view.setObjectName("report_pdf_preview")
         self.pdf_view.setDocument(self.pdf_document)
-        self.pdf_view.setPageMode(QPdfView.PageMode.MultiPage)
-        self.pdf_view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+        self.pdf_view.setPageMode(QPdfView.PageMode.SinglePage)
+        self.pdf_view.setZoomMode(QPdfView.ZoomMode.FitInView)
+        self.pdf_view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.pdf_view.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         self.pdf_view.setStyleSheet(
             "QPdfView { background-color: #242424; border: 1px solid #484848; }"
         )
@@ -117,7 +106,7 @@ class ReportSummaryPage(QWidget):
 
         save_draft_button = QPushButton("Save Draft")
         save_draft_button.setStyleSheet(PRIMARY_BUTTON)
-        save_draft_button.clicked.connect(self.save_draft)
+        save_draft_button.clicked.connect(self.app_window.save_current_draft)
 
         export_button = QPushButton("Save PDF")
         export_button.setStyleSheet(PRIMARY_BUTTON)
@@ -137,12 +126,17 @@ class ReportSummaryPage(QWidget):
         layout.setSpacing(10)
         layout.addWidget(title)
         layout.addWidget(self.date_label)
-        layout.addWidget(opening_card)
         layout.addLayout(edit_row)
+        layout.addWidget(self.scale_notice_label)
         layout.addWidget(self.pdf_view, 1)
         layout.addWidget(self.preview_error_label)
         layout.addLayout(navigation_row)
         self.setLayout(layout)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "pdf_view"):
+            self.pdf_view.setZoomMode(QPdfView.ZoomMode.FitInView)
 
     def update_save_status(self, dirty):
         if dirty:
@@ -156,56 +150,10 @@ class ReportSummaryPage(QWidget):
                 "font-size: 14px; color: #bdbdbd;"
             )
 
-    def parse_opening_balance(self, text):
-        text = text.strip()
-        if not text:
-            return None
-        if not re.fullmatch(r"[+-]?\d+(?:\.\d{1,2})?", text):
-            raise ValueError(
-                "Enter a valid opening balance with no more than two decimal places."
-            )
-        try:
-            amount = Decimal(text)
-        except InvalidOperation as error:
-            raise ValueError("Enter a valid opening balance.") from error
-        return int(amount * 100)
-
-    def set_opening_balance(self):
-        try:
-            cents = self.parse_opening_balance(self.opening_input.text())
-        except ValueError as error:
-            self.opening_error_label.setText(str(error))
-            self.opening_error_label.show()
-            self.opening_input.setFocus()
-            return False
-
-        self.opening_error_label.clear()
-        self.opening_error_label.hide()
-        if cents != self.app_window.get_opening_balance_cents():
-            self.app_window.set_opening_balance_cents(cents)
-            self.app_window.mark_current_draft_dirty()
-        self.refresh_preview()
-        return True
-
-    def save_draft(self):
-        if self.set_opening_balance():
-            self.app_window.save_current_draft()
-
     def update_date(self, report_date):
-        formatted_date = report_date.toString("MMMM d, yyyy")
-        self.date_label.setText(f"Report date: {formatted_date}")
-        opening_cents = self.app_window.get_opening_balance_cents()
-        if opening_cents is None:
-            self.opening_input.clear()
-        else:
-            sign = "-" if opening_cents < 0 else ""
-            absolute = abs(opening_cents)
-            self.opening_input.setText(
-                f"{sign}{absolute // 100}.{absolute % 100:02d}"
-            )
-
-        self.opening_error_label.clear()
-        self.opening_error_label.hide()
+        self.date_label.setText(
+            f"Report date: {report_date.toString('MMMM d, yyyy')}"
+        )
         current_key = self.app_window.current_draft_key
         dirty = bool(
             self.app_window.report_drafts.get(current_key, {}).get(
@@ -222,7 +170,6 @@ class ReportSummaryPage(QWidget):
         return navigate
 
     def get_summary_data(self):
-        opening_cents = self.app_window.get_opening_balance_cents()
         donations = self.app_window.get_current_draft_entries()
         expenses = self.app_window.get_current_expense_entries()
         cash_counts = self.app_window.get_current_cash_counts()
@@ -230,10 +177,8 @@ class ReportSummaryPage(QWidget):
         donation_total = sum(entry["amount_cents"] for entry in donations)
         expense_total = sum(entry["amount_cents"] for entry in expenses)
         total_income = donation_total + sum(cash_totals.values())
-        net = total_income - expense_total
-        closing = (
-            opening_cents + net if opening_cents is not None else None
-        )
+        net_activity = total_income - expense_total
+
         cash_count_breakdowns = []
         for category, label, denominations in CASH_COUNT_CATEGORIES:
             category_counts = cash_counts[category]
@@ -261,12 +206,6 @@ class ReportSummaryPage(QWidget):
             "report_date": self.app_window.selected_report_date.toString(
                 "MMMM d, yyyy"
             ),
-            "opening_balance_cents": opening_cents,
-            "opening_balance": (
-                format_cents(opening_cents)
-                if opening_cents is not None
-                else None
-            ),
             "total_donations": format_cents(donation_total),
             "cash_count_totals": {
                 category: format_cents(total_cents)
@@ -275,10 +214,7 @@ class ReportSummaryPage(QWidget):
             "cash_count_breakdowns": cash_count_breakdowns,
             "total_income": format_cents(total_income),
             "total_expenses": format_cents(expense_total),
-            "net_activity": format_cents(net),
-            "closing_balance": (
-                format_cents(closing) if closing is not None else None
-            ),
+            "net_activity": format_cents(net_activity),
             "donations": [
                 {
                     "amount": format_cents(entry["amount_cents"]),
@@ -299,9 +235,20 @@ class ReportSummaryPage(QWidget):
             ],
         }
 
+    def _update_scale_notice(self, scale):
+        if scale < SUBSTANTIAL_SCALE_THRESHOLD:
+            self.scale_notice_label.setText(
+                "Notice: this long report was scaled down substantially to fit "
+                "one page. Review the PDF for readability."
+            )
+            self.scale_notice_label.show()
+        else:
+            self.scale_notice_label.clear()
+            self.scale_notice_label.hide()
+
     def refresh_preview(self):
         try:
-            pdf_data = generate_report_pdf(self.get_summary_data())
+            pdf_data, scale = generate_report_pdf(self.get_summary_data())
             self.pdf_document.close()
             self._preview_buffer.close()
             self._preview_buffer.setData(QByteArray(pdf_data))
@@ -315,16 +262,21 @@ class ReportSummaryPage(QWidget):
                     f"Could not load generated PDF preview: "
                     f"{self.pdf_document.error()}"
                 )
-            if self.pdf_document.pageCount() < 1:
-                raise RuntimeError("The generated PDF preview contains no pages.")
+            if self.pdf_document.pageCount() != 1:
+                raise RuntimeError(
+                    "The generated report preview must contain exactly one page."
+                )
+            self.pdf_view.setZoomMode(QPdfView.ZoomMode.FitInView)
         except (OSError, RuntimeError) as error:
             self.pdf_view.hide()
+            self.scale_notice_label.hide()
             self.preview_error_label.setText(
                 f"Could not generate the report preview:\n{error}"
             )
             self.preview_error_label.show()
             return
 
+        self._update_scale_notice(scale)
         self.preview_error_label.clear()
         self.preview_error_label.hide()
         self.pdf_view.show()
@@ -392,9 +344,6 @@ class ReportSummaryPage(QWidget):
         self._choose_reports_base_folder()
 
     def export_pdf(self):
-        if not self.set_opening_balance():
-            return
-
         base_folder = self._reports_base_folder()
         if not base_folder:
             selected_folder = self._choose_reports_base_folder()
@@ -425,7 +374,10 @@ class ReportSummaryPage(QWidget):
         destination_path = Path(file_path)
         try:
             destination_path.parent.mkdir(parents=True, exist_ok=True)
-            export_report_pdf(destination_path, self.get_summary_data())
+            scale = export_report_pdf(
+                destination_path,
+                self.get_summary_data(),
+            )
         except OSError as error:
             QMessageBox.critical(
                 self,
@@ -434,3 +386,5 @@ class ReportSummaryPage(QWidget):
                 f"{error}\n\nCheck that the destination is available and "
                 "writable, or choose another location.",
             )
+            return
+        self._update_scale_notice(scale)
