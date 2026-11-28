@@ -10,9 +10,11 @@ from pages.donations_page import DonationsPage
 from pages.donor_records_page import DonorRecordsPage
 from pages.expenses_page import ExpensesPage
 from pages.home_page import HomePage
+from pages.cash_count_page import CashCountPage
 from pages.report_setup_page import ReportSetupPage
 from pages.report_summary_page import ReportSummaryPage
 from pages.saved_reports_page import SavedReportsPage
+from services.cash_count import empty_cash_counts, normalize_cash_counts
 
 
 class MainWindow(QMainWindow):
@@ -37,6 +39,7 @@ class MainWindow(QMainWindow):
             "donations": DonationsPage(self),
             "donor_records": DonorRecordsPage(self),
             "expenses": ExpensesPage(self),
+            "cash_count": CashCountPage(self),
             "report_summary": ReportSummaryPage(self),
             "saved_reports": SavedReportsPage(self),
         }
@@ -55,6 +58,8 @@ class MainWindow(QMainWindow):
             self.pages["donor_records"].refresh()
         elif page_name == "expenses":
             self.pages["expenses"].refresh_table()
+        elif page_name == "cash_count":
+            self.pages["cash_count"].refresh_counts()
         self.page_stack.setCurrentWidget(self.pages[page_name])
 
     def start_report(self, report_date):
@@ -87,6 +92,7 @@ class MainWindow(QMainWindow):
                     "donations": [],
                     "expenses": [],
                     "opening_balance_cents": None,
+                    "cash_counts": empty_cash_counts(),
                 }
                 load_error = True
             else:
@@ -95,6 +101,9 @@ class MainWindow(QMainWindow):
                 "donations": draft["donations"],
                 "expenses": draft["expenses"],
                 "opening_balance_cents": draft.get("opening_balance_cents"),
+                "cash_counts": normalize_cash_counts(
+                    draft.get("cash_counts", empty_cash_counts())
+                ),
                 "dirty": False,
             }
             if load_error:
@@ -108,6 +117,10 @@ class MainWindow(QMainWindow):
         expenses = self.report_drafts[draft_key]["expenses"]
         self.pages["donations"].update_date(report_date, donations)
         self.pages["expenses"].update_date(report_date, expenses)
+        self.pages["cash_count"].update_date(
+            report_date,
+            self.report_drafts[draft_key]["cash_counts"],
+        )
         self.pages["report_summary"].update_date(report_date)
 
     def get_current_draft_entries(self):
@@ -128,6 +141,19 @@ class MainWindow(QMainWindow):
         if self.current_draft_key is not None:
             self.report_drafts[self.current_draft_key]["expenses"] = list(entries)
 
+    def get_current_cash_counts(self):
+        if self.current_draft_key is None:
+            return empty_cash_counts()
+        return normalize_cash_counts(
+            self.report_drafts[self.current_draft_key]["cash_counts"]
+        )
+
+    def set_current_cash_counts(self, cash_counts):
+        if self.current_draft_key is not None:
+            self.report_drafts[self.current_draft_key]["cash_counts"] = (
+                normalize_cash_counts(cash_counts)
+            )
+
     def get_opening_balance_cents(self):
         if self.current_draft_key is None:
             return None
@@ -142,6 +168,7 @@ class MainWindow(QMainWindow):
             self.report_drafts[self.current_draft_key]["dirty"] = True
             self.pages["donations"].update_save_status(True)
             self.pages["expenses"].update_save_status(True)
+            self.pages["cash_count"].update_save_status(True)
             self.pages["report_summary"].update_save_status(True)
 
     def mark_current_draft_saved(self):
@@ -149,6 +176,7 @@ class MainWindow(QMainWindow):
             self.report_drafts[self.current_draft_key]["dirty"] = False
             self.pages["donations"].update_save_status(False)
             self.pages["expenses"].update_save_status(False)
+            self.pages["cash_count"].update_save_status(False)
             self.pages["report_summary"].update_save_status(False)
 
     def save_current_draft(self):
@@ -158,12 +186,14 @@ class MainWindow(QMainWindow):
         donations = self.get_current_draft_entries()
         expenses = self.get_current_expense_entries()
         opening_balance_cents = self.get_opening_balance_cents()
+        cash_counts = self.get_current_cash_counts()
         try:
             self.draft_repository.save_draft(
                 self.current_draft_key,
                 donations,
                 expenses,
                 opening_balance_cents,
+                cash_counts,
             )
         except Exception as error:
             QMessageBox.critical(

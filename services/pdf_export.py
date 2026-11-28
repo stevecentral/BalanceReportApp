@@ -5,6 +5,8 @@ from pathlib import Path
 from PySide6.QtCore import QMarginsF, QRect, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QPageLayout, QPageSize, QPainter, QPdfWriter
 
+from services.cash_count import CASH_COUNT_CATEGORIES
+
 
 def export_report_pdf(destination, report):
     destination_path = Path(destination)
@@ -72,12 +74,21 @@ def _write_pdf(path, report):
         )
         y += 32
 
-        summary_rows = (
+        summary_rows = [
             ("Opening Balance", report["opening_balance"]),
             ("Total Donations", report["total_donations"]),
-            ("Total Expenses", report["total_expenses"]),
-            ("Net Activity", report["net_activity"]),
-            ("Closing Balance", report["closing_balance"]),
+        ]
+        summary_rows.extend(
+            (label, report["cash_count_totals"][category])
+            for category, label, _denominations in CASH_COUNT_CATEGORIES
+        )
+        summary_rows.extend(
+            [
+                ("Total Income", report["total_income"]),
+                ("Total Expenses", report["total_expenses"]),
+                ("Net Activity", report["net_activity"]),
+                ("Closing Balance", report["closing_balance"]),
+            ]
         )
         label_width = content_width - 140
         for label, amount in summary_rows:

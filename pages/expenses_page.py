@@ -107,15 +107,10 @@ class ExpensesPage(QWidget):
         save_draft_button.setStyleSheet(PRIMARY_BUTTON)
         save_draft_button.clicked.connect(self.app_window.save_current_draft)
 
-        review_button = QPushButton("Review Report")
-        review_button.setStyleSheet(PRIMARY_BUTTON)
-        review_button.clicked.connect(
-            lambda: (
-                self.app_window.pages["report_summary"].update_date(
-                    self.app_window.selected_report_date
-                ),
-                self.app_window.show_page("report_summary"),
-            )
+        cash_count_button = QPushButton("Continue to Cash Count")
+        cash_count_button.setStyleSheet(PRIMARY_BUTTON)
+        cash_count_button.clicked.connect(
+            lambda: self.app_window.show_page("cash_count")
         )
 
         table_button_row = QHBoxLayout()
@@ -140,7 +135,7 @@ class ExpensesPage(QWidget):
         navigation_row.addStretch()
         navigation_row.addWidget(self.status_label)
         navigation_row.addWidget(save_draft_button)
-        navigation_row.addWidget(review_button)
+        navigation_row.addWidget(cash_count_button)
 
         layout = QVBoxLayout()
         layout.setContentsMargins(100, 55, 100, 55)

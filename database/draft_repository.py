@@ -3,6 +3,12 @@ import re
 import sqlite3
 from pathlib import Path
 
+from services.cash_count import (
+    CASH_COUNT_CATEGORIES,
+    empty_cash_counts,
+    normalize_cash_counts,
+)
+
 
 def normalize_donor_name(name):
     return re.sub(r"\s+", " ", name).strip()
@@ -76,6 +82,16 @@ class DraftRepository:
 
                 CREATE INDEX IF NOT EXISTS idx_expense_entries_draft_position
                 ON expense_entries(date_key, position);
+
+                CREATE TABLE IF NOT EXISTS cash_count_entries (
+                    date_key TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    denomination_dollars INTEGER NOT NULL,
+                    quantity INTEGER NOT NULL CHECK(quantity >= 0),
+                    PRIMARY KEY (date_key, category, denomination_dollars),
+                    FOREIGN KEY (date_key) REFERENCES report_drafts(date_key)
+                        ON DELETE CASCADE
+                );
                 """
             )
             columns = {
@@ -121,6 +137,14 @@ class DraftRepository:
                 """,
                 (date_key,),
             ).fetchall()
+            cash_count_rows = connection.execute(
+                """
+                SELECT category, denomination_dollars, quantity
+                FROM cash_count_entries
+                WHERE date_key = ?
+                """,
+                (date_key,),
+            ).fetchall()
             opening_row = connection.execute(
                 """
                 SELECT opening_balance_cents
@@ -129,6 +153,16 @@ class DraftRepository:
                 """,
                 (date_key,),
             ).fetchone()
+
+        cash_counts = empty_cash_counts()
+        for category, denomination, quantity in cash_count_rows:
+            if (
+                category not in cash_counts
+                or denomination not in cash_counts[category]
+                or quantity < 0
+            ):
+                raise ValueError("Saved cash counts contain invalid values.")
+            cash_counts[category][denomination] = quantity
 
         return {
             "donations": [
@@ -147,6 +181,7 @@ class DraftRepository:
             "opening_balance_cents": (
                 opening_row[0] if opening_row is not None else None
             ),
+            "cash_counts": cash_counts,
         }
 
     def list_saved_draft_dates(self):
@@ -208,15 +243,18 @@ class DraftRepository:
         donations,
         expenses=None,
         opening_balance_cents=None,
+        cash_counts=None,
     ):
         if isinstance(donations, dict) and "donations" in donations:
             expenses = donations.get("expenses", [])
             opening_balance_cents = donations.get(
                 "opening_balance_cents"
             )
+            cash_counts = donations.get("cash_counts", cash_counts)
             donations = donations.get("donations", [])
         if expenses is None:
             expenses = []
+        normalized_cash_counts = normalize_cash_counts(cash_counts)
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -298,6 +336,25 @@ class DraftRepository:
                             entry["description"],
                         )
                         for position, entry in enumerate(expenses)
+                    ],
+                )
+                connection.execute(
+                    "DELETE FROM cash_count_entries WHERE date_key = ?",
+                    (date_key,),
+                )
+                connection.executemany(
+                    """
+                    INSERT INTO cash_count_entries(
+                        date_key, category, denomination_dollars, quantity
+                    )
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    [
+                        (date_key, category, denomination, quantity)
+                        for category, _label, denominations
+                        in CASH_COUNT_CATEGORIES
+                        for denomination, quantity
+                        in normalized_cash_counts[category].items()
                     ],
                 )
                 connection.commit()

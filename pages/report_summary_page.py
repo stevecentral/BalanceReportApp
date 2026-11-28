@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from pages.donations_page import format_cents
+from services.cash_count import CASH_COUNT_CATEGORIES, cash_count_totals
 from services.pdf_export import export_report_pdf
 from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TEXT_INPUT
 
@@ -53,30 +55,39 @@ class ReportSummaryPage(QWidget):
 
         summary_card = QFrame()
         summary_card.setStyleSheet(CARD)
-        summary_layout = QVBoxLayout(summary_card)
+        summary_layout = QGridLayout(summary_card)
         summary_layout.setContentsMargins(24, 22, 24, 22)
-        summary_layout.setSpacing(14)
+        summary_layout.setHorizontalSpacing(24)
+        summary_layout.setVerticalSpacing(14)
 
         self.opening_value = QLabel("Opening Balance: —")
         self.donations_value = QLabel("Total Donations: $0.00")
+        self.cash_count_values = {
+            category: QLabel(f"{label}: $0.00")
+            for category, label, _denominations in CASH_COUNT_CATEGORIES
+        }
+        self.total_income_value = QLabel("Total Income: $0.00")
         self.expenses_value = QLabel("Total Expenses: $0.00")
         self.net_value = QLabel("Net Activity: $0.00")
         self.closing_value = QLabel("Closing Balance: unavailable")
 
-        for label in (
+        summary_values = (
             self.opening_value,
             self.donations_value,
+            *self.cash_count_values.values(),
+            self.total_income_value,
             self.expenses_value,
             self.net_value,
             self.closing_value,
-        ):
+        )
+        for index, label in enumerate(summary_values):
             label.setStyleSheet("font-size: 18px; font-weight: 600;")
-            summary_layout.addWidget(label)
+            summary_layout.addWidget(label, index // 2, index % 2)
 
         back_button = QPushButton("Back")
         back_button.setStyleSheet(SECONDARY_BUTTON)
         back_button.clicked.connect(
-            lambda: self.app_window.show_page("expenses")
+            lambda: self.app_window.show_page("cash_count")
         )
 
         donations_button = QPushButton("Donations")
@@ -195,6 +206,13 @@ class ReportSummaryPage(QWidget):
         self.donations_value.setText(
             f"Total Donations: {summary['total_donations']}"
         )
+        for category, label, _denominations in CASH_COUNT_CATEGORIES:
+            self.cash_count_values[category].setText(
+                f"{label}: {summary['cash_count_totals'][category]}"
+            )
+        self.total_income_value.setText(
+            f"Total Income: {summary['total_income']}"
+        )
         self.expenses_value.setText(
             f"Total Expenses: {summary['total_expenses']}"
         )
@@ -206,9 +224,13 @@ class ReportSummaryPage(QWidget):
         opening_cents = self.app_window.get_opening_balance_cents()
         donations = self.app_window.get_current_draft_entries()
         expenses = self.app_window.get_current_expense_entries()
+        cash_totals = cash_count_totals(
+            self.app_window.get_current_cash_counts()
+        )
         donation_total = sum(entry["amount_cents"] for entry in donations)
         expense_total = sum(entry["amount_cents"] for entry in expenses)
-        net = donation_total - expense_total
+        total_income = donation_total + sum(cash_totals.values())
+        net = total_income - expense_total
         closing = (
             opening_cents + net if opening_cents is not None else None
         )
@@ -224,6 +246,11 @@ class ReportSummaryPage(QWidget):
                 else "Unavailable"
             ),
             "total_donations": format_cents(donation_total),
+            "cash_count_totals": {
+                category: format_cents(total_cents)
+                for category, total_cents in cash_totals.items()
+            },
+            "total_income": format_cents(total_income),
             "total_expenses": format_cents(expense_total),
             "net_activity": format_cents(net),
             "closing_balance": (
