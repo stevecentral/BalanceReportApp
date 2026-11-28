@@ -1,7 +1,8 @@
 import re
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, QStandardPaths, Qt
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -104,13 +105,24 @@ class ReportSummaryPage(QWidget):
         export_button.setStyleSheet(PRIMARY_BUTTON)
         export_button.clicked.connect(self.export_pdf)
 
+        self.reports_folder_button = QPushButton("Reports Folder")
+        self.reports_folder_button.setStyleSheet(SECONDARY_BUTTON)
+        self.reports_folder_button.setToolTip(
+            "Choose or change the default Reports folder"
+        )
+        self.reports_folder_button.clicked.connect(
+            self.change_reports_folder
+        )
+
         navigation_row = QHBoxLayout()
         navigation_row.addWidget(back_button)
         navigation_row.addWidget(donations_button)
         navigation_row.addStretch()
         navigation_row.addWidget(self.status_label)
+        navigation_row.addWidget(self.reports_folder_button)
         navigation_row.addWidget(save_draft_button)
         navigation_row.addWidget(export_button)
+        self._update_reports_folder_tooltip()
 
         layout = QVBoxLayout()
         layout.setContentsMargins(100, 55, 100, 55)
@@ -276,6 +288,68 @@ class ReportSummaryPage(QWidget):
             ],
         }
 
+    def _reports_settings(self):
+        return QSettings(
+            QSettings.Format.IniFormat,
+            QSettings.Scope.UserScope,
+            "BalanceReportApp",
+            "BalanceReportApp",
+        )
+
+    def _reports_base_folder(self):
+        return self._reports_settings().value(
+            "reports/base_folder", "", type=str
+        )
+
+    def _save_reports_base_folder(self, folder):
+        settings = self._reports_settings()
+        settings.setValue("reports/base_folder", folder)
+        settings.sync()
+        if settings.status() != QSettings.Status.NoError:
+            QMessageBox.critical(
+                self,
+                "Reports Folder Not Saved",
+                "Could not save the default Reports folder locally. "
+                "Check your user settings permissions and try again.",
+            )
+            return False
+
+        self._update_reports_folder_tooltip(folder)
+        return True
+
+    def _update_reports_folder_tooltip(self, folder=None):
+        if folder is None:
+            folder = self._reports_base_folder()
+        tooltip = (
+            f"Default Reports folder: {folder}"
+            if folder
+            else "Choose or change the default Reports folder"
+        )
+        self.reports_folder_button.setToolTip(tooltip)
+
+    def _choose_reports_base_folder(self):
+        current_folder = self._reports_base_folder()
+        initial_folder = (
+            current_folder
+            if current_folder and Path(current_folder).is_dir()
+            else QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.DocumentsLocation
+            )
+        )
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Choose Reports Folder",
+            initial_folder,
+        )
+        if not folder:
+            return None
+        if not self._save_reports_base_folder(folder):
+            return None
+        return Path(folder)
+
+    def change_reports_folder(self):
+        self._choose_reports_base_folder()
+
     def export_pdf(self):
         if self.app_window.get_opening_balance_cents() is None:
             QMessageBox.warning(
@@ -286,8 +360,21 @@ class ReportSummaryPage(QWidget):
             self.opening_input.setFocus()
             return
 
+        base_folder = self._reports_base_folder()
+        if not base_folder:
+            selected_folder = self._choose_reports_base_folder()
+            if selected_folder is None:
+                return
+            base_folder = str(selected_folder)
+
         date_key = self.app_window.selected_report_date.toString("yyyy-MM-dd")
-        suggested_path = f"Balance-Report-{date_key}.pdf"
+        report_date = self.app_window.selected_report_date
+        suggested_path = str(
+            Path(base_folder)
+            / report_date.toString("yyyy")
+            / report_date.toString("MM")
+            / f"Balance-Report-{date_key}.pdf"
+        )
         file_path, _selected_filter = QFileDialog.getSaveFileName(
             self,
             "Export Report as PDF",
@@ -300,11 +387,15 @@ class ReportSummaryPage(QWidget):
         if not file_path.lower().endswith(".pdf"):
             file_path += ".pdf"
 
+        destination_path = Path(file_path)
         try:
-            export_report_pdf(file_path, self.get_summary_data())
-        except Exception as error:
+            destination_path.parent.mkdir(parents=True, exist_ok=True)
+            export_report_pdf(destination_path, self.get_summary_data())
+        except OSError as error:
             QMessageBox.critical(
                 self,
                 "PDF Export Failed",
-                f"Could not write the PDF:\n{error}",
+                f"Could not write the report to:\n{destination_path}\n\n"
+                f"{error}\n\nCheck that the destination is available and "
+                "writable, or choose another location.",
             )
