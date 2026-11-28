@@ -225,9 +225,9 @@ def _write_pdf(path, report):
         draw_entries(
             "Expenses",
             report["expenses"],
-            "Description",
+            "Item",
             "description",
-            True,
+            False,
         )
     finally:
         painter.end()

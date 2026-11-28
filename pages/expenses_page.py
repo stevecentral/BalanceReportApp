@@ -40,18 +40,18 @@ class ExpensesPage(QWidget):
         entry_layout.setContentsMargins(20, 18, 20, 18)
         entry_layout.setSpacing(10)
 
+        item_label = QLabel("Item")
+        item_label.setStyleSheet("font-size: 14px; font-weight: 600;")
         amount_label = QLabel("Amount")
         amount_label.setStyleSheet("font-size: 14px; font-weight: 600;")
-        description_label = QLabel("Description (optional)")
-        description_label.setStyleSheet("font-size: 14px; font-weight: 600;")
+
+        self.item_input = QLineEdit()
+        self.item_input.setPlaceholderText("Enter expense item")
+        self.item_input.setStyleSheet(TEXT_INPUT)
 
         self.amount_input = QLineEdit()
         self.amount_input.setPlaceholderText("0.00")
         self.amount_input.setStyleSheet(TEXT_INPUT)
-
-        self.description_input = QLineEdit()
-        self.description_input.setPlaceholderText("Optional note")
-        self.description_input.setStyleSheet(TEXT_INPUT)
 
         self.save_button = QPushButton("Add Expense")
         self.save_button.setStyleSheet(PRIMARY_BUTTON)
@@ -62,10 +62,10 @@ class ExpensesPage(QWidget):
         self.cancel_edit_button.clicked.connect(self.cancel_edit)
         self.cancel_edit_button.hide()
 
+        entry_layout.addWidget(item_label)
+        entry_layout.addWidget(self.item_input)
         entry_layout.addWidget(amount_label)
         entry_layout.addWidget(self.amount_input)
-        entry_layout.addWidget(description_label)
-        entry_layout.addWidget(self.description_input)
 
         button_row = QHBoxLayout()
         button_row.addWidget(self.save_button)
@@ -74,12 +74,12 @@ class ExpensesPage(QWidget):
         entry_layout.addLayout(button_row)
 
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Amount", "Description"])
+        self.table.setHorizontalHeaderLabels(["Item", "Amount"])
         self.table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.ResizeToContents
+            0, QHeaderView.ResizeMode.Stretch
         )
         self.table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch
+            1, QHeaderView.ResizeMode.ResizeToContents
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -167,8 +167,8 @@ class ExpensesPage(QWidget):
         self.editing_index = None
         self.save_button.setText("Add Expense")
         self.cancel_edit_button.hide()
+        self.item_input.clear()
         self.amount_input.clear()
-        self.description_input.clear()
         self.update_save_status(
             bool(
                 self.app_window.report_drafts.get(
@@ -200,7 +200,7 @@ class ExpensesPage(QWidget):
 
         entry = {
             "amount_cents": cents,
-            "description": self.description_input.text().strip(),
+            "description": self.item_input.text().strip(),
         }
         if self.editing_index is None:
             self.entries.append(entry)
@@ -221,19 +221,19 @@ class ExpensesPage(QWidget):
         self.editing_index = row
         entry = self.entries[row]
         cents = entry["amount_cents"]
+        self.item_input.setText(entry["description"])
         self.amount_input.setText(f"{cents // 100}.{cents % 100:02d}")
-        self.description_input.setText(entry["description"])
         self.save_button.setText("Save Changes")
         self.cancel_edit_button.show()
-        self.amount_input.setFocus()
-        self.amount_input.selectAll()
+        self.item_input.setFocus()
+        self.item_input.selectAll()
 
     def cancel_edit(self):
         self.editing_index = None
         self.save_button.setText("Add Expense")
         self.cancel_edit_button.hide()
+        self.item_input.clear()
         self.amount_input.clear()
-        self.description_input.clear()
 
     def remove_selected_entry(self):
         row = self.table.currentRow()
@@ -251,13 +251,13 @@ class ExpensesPage(QWidget):
         self.table.setRowCount(len(self.entries))
         for row, entry in enumerate(self.entries):
             cents = entry["amount_cents"]
+            item_item = QTableWidgetItem(entry["description"])
             amount_item = QTableWidgetItem(format_cents(cents))
-            description_item = QTableWidgetItem(entry["description"])
             amount_item.setTextAlignment(
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
-            self.table.setItem(row, 0, amount_item)
-            self.table.setItem(row, 1, description_item)
+            self.table.setItem(row, 0, item_item)
+            self.table.setItem(row, 1, amount_item)
 
         donations = sum(
             entry["amount_cents"]
