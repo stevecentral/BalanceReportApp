@@ -70,7 +70,7 @@ def _write_pdf(destination, report):
     writer.setPageSize(QPageSize(QPageSize.PageSizeId.Letter))
     writer.setPageOrientation(QPageLayout.Orientation.Landscape)
     writer.setPageMargins(
-        QMarginsF(9, 9, 9, 9),
+        QMarginsF(9, 9, 15.35, 9),
         QPageLayout.Unit.Millimeter,
     )
 
