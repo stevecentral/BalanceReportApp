@@ -1,4 +1,4 @@
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, QSettings
 from PySide6.QtWidgets import (
     QMessageBox,
     QMainWindow,
@@ -14,6 +14,7 @@ from pages.cash_count_page import CashCountPage
 from pages.report_setup_page import ReportSetupPage
 from pages.report_summary_page import ReportSummaryPage
 from pages.saved_reports_page import SavedReportsPage
+from pages.settings_page import SettingsPage
 from services.cash_count import empty_cash_counts, normalize_cash_counts
 
 
@@ -25,6 +26,12 @@ class MainWindow(QMainWindow):
         self.report_drafts = {}
         self.current_draft_key = None
         self.draft_repository = DraftRepository(database_path)
+        self.user_settings = QSettings(
+            QSettings.Format.IniFormat,
+            QSettings.Scope.UserScope,
+            "BalanceReportApp",
+            "BalanceReportApp",
+        )
 
         self.setWindowTitle("BalanceReportApp")
         self.resize(1000, 700)
@@ -42,6 +49,7 @@ class MainWindow(QMainWindow):
             "cash_count": CashCountPage(self),
             "report_summary": ReportSummaryPage(self),
             "saved_reports": SavedReportsPage(self),
+            "settings": SettingsPage(self),
         }
 
         for page in self.pages.values():
@@ -58,12 +66,15 @@ class MainWindow(QMainWindow):
             self.pages["donor_records"].refresh()
         elif page_name == "expenses":
             self.pages["expenses"].refresh_table()
+            self.pages["expenses"].refresh_donor_suggestions()
         elif page_name == "cash_count":
             self.pages["cash_count"].refresh_counts()
         elif page_name == "report_summary":
             self.pages["report_summary"].update_date(
                 self.selected_report_date
             )
+        elif page_name == "settings":
+            self.pages["settings"].refresh()
         self.page_stack.setCurrentWidget(self.pages[page_name])
 
     def start_report(self, report_date):
@@ -143,6 +154,42 @@ class MainWindow(QMainWindow):
     def set_current_expense_entries(self, entries):
         if self.current_draft_key is not None:
             self.report_drafts[self.current_draft_key]["expenses"] = list(entries)
+            self.pages["donations"].refresh_table()
+
+    def get_donation_display_entries(self):
+        donations = self.get_current_draft_entries()
+        donated_purchases = [
+            {
+                "amount_cents": entry["amount_cents"],
+                "donor_id": entry.get("donor_id"),
+                "donor_name": entry.get("donor_name", ""),
+                "description": "Donated Purchase",
+                "memo": "",
+                "membership_cents": 0,
+                "donated_purchase": True,
+            }
+            for entry in self.get_current_expense_entries()
+            if entry.get("donated")
+        ]
+        return donations + donated_purchases
+
+    def get_membership_fee_cents(self):
+        fee_cents = self.user_settings.value(
+            "membership_fee_cents",
+            20000,
+            type=int,
+        )
+        if fee_cents <= 0:
+            raise ValueError("The saved membership fee must be greater than zero.")
+        return fee_cents
+
+    def save_membership_fee_cents(self, fee_cents):
+        if type(fee_cents) is not int or fee_cents <= 0:
+            raise ValueError("The membership fee must be a positive amount.")
+        self.user_settings.setValue("membership_fee_cents", fee_cents)
+        self.user_settings.sync()
+        if self.user_settings.status() != QSettings.Status.NoError:
+            raise OSError("Could not save the membership fee in user settings.")
 
     def get_current_cash_counts(self):
         if self.current_draft_key is None:

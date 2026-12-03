@@ -171,11 +171,18 @@ class ReportSummaryPage(QWidget):
 
     def get_summary_data(self):
         donations = self.app_window.get_current_draft_entries()
+        donation_display_entries = (
+            self.app_window.get_donation_display_entries()
+        )
         expenses = self.app_window.get_current_expense_entries()
         cash_counts = self.app_window.get_current_cash_counts()
         cash_totals = cash_count_totals(cash_counts)
         donation_total = sum(entry["amount_cents"] for entry in donations)
-        expense_total = sum(entry["amount_cents"] for entry in expenses)
+        expense_total = sum(
+            entry["amount_cents"]
+            for entry in expenses
+            if not entry.get("donated")
+        )
         total_income = donation_total + sum(cash_totals.values())
         net_activity = total_income - expense_total
 
@@ -222,14 +229,38 @@ class ReportSummaryPage(QWidget):
                         entry.get("donor_name")
                         or entry.get("description", "")
                     ),
-                    "description": entry.get("description", ""),
+                    "memo": entry.get("memo", ""),
+                    "membership_amount": format_cents(
+                        entry.get("membership_cents", 0)
+                    ),
+                    "donation_amount": format_cents(
+                        0
+                        if entry.get("donated_purchase")
+                        else entry["amount_cents"]
+                        - entry.get("membership_cents", 0)
+                    ),
+                    "membership_cents": entry.get(
+                        "membership_cents", 0
+                    ),
+                    "donation_cents": (
+                        0
+                        if entry.get("donated_purchase")
+                        else entry["amount_cents"]
+                        - entry.get("membership_cents", 0)
+                    ),
+                    "donated_purchase": entry.get(
+                        "donated_purchase", False
+                    ),
                 }
-                for entry in donations
+                for entry in donation_display_entries
             ],
             "expenses": [
                 {
                     "amount": format_cents(entry["amount_cents"]),
                     "description": entry.get("description", ""),
+                    "details": entry.get("details", ""),
+                    "donated": entry.get("donated", False),
+                    "donor_name": entry.get("donor_name", ""),
                 }
                 for entry in expenses
             ],

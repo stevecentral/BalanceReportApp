@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 from PySide6.QtCore import Qt, QStringListModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QCompleter,
     QFrame,
     QHBoxLayout,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from database.draft_repository import normalize_donor_name
+from pages.detail_cell_delegate import DetailCellDelegate
 from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE, TEXT_INPUT
 
 
@@ -86,6 +88,42 @@ class DonationsPage(QWidget):
         self.amount_input.setPlaceholderText("0.00")
         self.amount_input.setStyleSheet(TEXT_INPUT)
 
+        memo_label = QLabel("Memo (optional)")
+        memo_label.setStyleSheet("font-size: 14px; font-weight: 600;")
+        self.memo_input = QLineEdit()
+        self.memo_input.setPlaceholderText("Enter a memo")
+        self.memo_input.setStyleSheet(TEXT_INPUT)
+
+        membership_group = QFrame()
+        membership_group.setObjectName("membership_options")
+        membership_group.setStyleSheet(
+            "QFrame#membership_options {"
+            "background-color: #2b2b2b;"
+            "border: 1px solid #484848;"
+            "border-radius: 8px;"
+            "}"
+        )
+        membership_group_layout = QVBoxLayout(membership_group)
+        membership_group_layout.setContentsMargins(12, 8, 12, 8)
+        membership_group_layout.setSpacing(6)
+        self.membership_checkbox = QCheckBox("Membership")
+        self.membership_checkbox.toggled.connect(
+            self.membership_checkbox_toggled
+        )
+        self.membership_amount_label = QLabel("Membership Amount")
+        self.membership_amount_input = QLineEdit()
+        self.membership_amount_input.setPlaceholderText("200.00")
+        self.membership_amount_input.setStyleSheet(TEXT_INPUT)
+        self.membership_amount_row = QWidget()
+        membership_amount_layout = QHBoxLayout(self.membership_amount_row)
+        membership_amount_layout.setContentsMargins(24, 0, 0, 0)
+        membership_amount_layout.addWidget(self.membership_amount_label)
+        membership_amount_layout.addWidget(self.membership_amount_input)
+        membership_amount_layout.addStretch()
+        self.membership_amount_row.hide()
+        membership_group_layout.addWidget(self.membership_checkbox)
+        membership_group_layout.addWidget(self.membership_amount_row)
+
         self.donor_completer_model = QStringListModel(self)
         self.donor_completer = QCompleter(self.donor_completer_model, self)
         self.donor_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -96,6 +134,16 @@ class DonationsPage(QWidget):
         self.donor_input.setCompleter(self.donor_completer)
         self.donor_completer.activated.connect(self.select_donor_suggestion)
 
+        donor_amount_row = QHBoxLayout()
+        donor_field = QVBoxLayout()
+        donor_field.addWidget(donor_label)
+        donor_field.addWidget(self.donor_input)
+        amount_field = QVBoxLayout()
+        amount_field.addWidget(amount_label)
+        amount_field.addWidget(self.amount_input)
+        donor_amount_row.addLayout(donor_field, 1)
+        donor_amount_row.addLayout(amount_field, 1)
+
         self.save_button = QPushButton("Add Donation")
         self.save_button.setStyleSheet(PRIMARY_BUTTON)
         self.save_button.clicked.connect(self.save_entry)
@@ -105,10 +153,10 @@ class DonationsPage(QWidget):
         self.cancel_edit_button.clicked.connect(self.cancel_edit)
         self.cancel_edit_button.hide()
 
-        entry_layout.addWidget(donor_label)
-        entry_layout.addWidget(self.donor_input)
-        entry_layout.addWidget(amount_label)
-        entry_layout.addWidget(self.amount_input)
+        entry_layout.addLayout(donor_amount_row)
+        entry_layout.addWidget(memo_label)
+        entry_layout.addWidget(self.memo_input)
+        entry_layout.addWidget(membership_group)
 
         button_row = QHBoxLayout()
         button_row.addWidget(self.save_button)
@@ -116,14 +164,24 @@ class DonationsPage(QWidget):
         button_row.addStretch()
         entry_layout.addLayout(button_row)
 
-        self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Donor Name", "Amount"])
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(
+            ["Donor Name", "Memo", "Amount"]
+        )
         self.table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch
         )
         self.table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.ResizeToContents
+            1, QHeaderView.ResizeMode.Stretch
         )
+        self.table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.table.setItemDelegateForColumn(
+            0, DetailCellDelegate(self.table)
+        )
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.setWordWrap(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -162,7 +220,7 @@ class DonationsPage(QWidget):
         save_draft_button.setStyleSheet(PRIMARY_BUTTON)
         save_draft_button.clicked.connect(self.app_window.save_current_draft)
 
-        total_label = QLabel("Running Total:")
+        total_label = QLabel("Cash Donation Total:")
         total_label.setStyleSheet("font-size: 18px; font-weight: 600;")
         self.total_value = QLabel("$0.00")
         self.total_value.setStyleSheet("font-size: 22px; font-weight: bold;")
@@ -203,6 +261,9 @@ class DonationsPage(QWidget):
         self.save_button.setText("Add Donation")
         self.cancel_edit_button.hide()
         self.amount_input.clear()
+        self.memo_input.clear()
+        self.membership_checkbox.setChecked(False)
+        self.membership_amount_input.clear()
         self.donor_input.clear()
         self.update_save_status(
             bool(
@@ -224,6 +285,23 @@ class DonationsPage(QWidget):
     def parse_amount(self, text):
         return parse_amount(text)
 
+    def membership_checkbox_toggled(self, checked):
+        self.membership_amount_row.setVisible(checked)
+        if checked and not self.membership_amount_input.text():
+            try:
+                fee_cents = self.app_window.get_membership_fee_cents()
+            except ValueError as error:
+                QMessageBox.critical(
+                    self,
+                    "Membership Fee Settings Error",
+                    f"Could not load the saved membership fee:\n{error}",
+                )
+                self.membership_checkbox.setChecked(False)
+                return
+            self.membership_amount_input.setText(
+                f"{fee_cents // 100}.{fee_cents % 100:02d}"
+            )
+
     def format_cents(self, cents):
         return format_cents(cents)
 
@@ -241,9 +319,34 @@ class DonationsPage(QWidget):
             self.amount_input.setFocus()
             return
 
+        membership_cents = 0
+        if self.membership_checkbox.isChecked():
+            try:
+                membership_cents = self.parse_amount(
+                    self.membership_amount_input.text()
+                )
+            except ValueError as error:
+                QMessageBox.warning(
+                    self,
+                    "Invalid Membership Amount",
+                    str(error),
+                )
+                self.membership_amount_input.setFocus()
+                return
+            if membership_cents > cents:
+                QMessageBox.warning(
+                    self,
+                    "Membership Amount Exceeds Payment",
+                    "Membership Amount cannot exceed the full payment Amount.",
+                )
+                self.membership_amount_input.setFocus()
+                return
+
         entry = {
             "amount_cents": cents,
             "donor_name": donor_name,
+            "memo": self.memo_input.text(),
+            "membership_cents": membership_cents,
             "donor_id": (
                 self.entries[self.editing_index].get("donor_id")
                 if self.editing_index is not None
@@ -272,11 +375,28 @@ class DonationsPage(QWidget):
             QMessageBox.warning(self, "No Donation Selected", "Select a donation to edit.")
             return
 
+        if row >= len(self.entries):
+            QMessageBox.information(
+                self,
+                "Donated Purchase",
+                "This row is linked to an expense. Edit it on the Expenses page.",
+            )
+            self.app_window.show_page("expenses")
+            return
+
         self.editing_index = row
         entry = self.entries[row]
         cents = entry["amount_cents"]
         self.donor_input.setText(entry.get("donor_name", ""))
         self.amount_input.setText(f"{cents // 100}.{cents % 100:02d}")
+        membership_cents = entry.get("membership_cents", 0)
+        self.membership_amount_input.setText(
+            f"{membership_cents // 100}.{membership_cents % 100:02d}"
+            if membership_cents
+            else ""
+        )
+        self.membership_checkbox.setChecked(bool(membership_cents))
+        self.memo_input.setText(entry.get("memo", ""))
         self.save_button.setText("Save Changes")
         self.cancel_edit_button.show()
         self.donor_input.setFocus()
@@ -288,11 +408,24 @@ class DonationsPage(QWidget):
         self.cancel_edit_button.hide()
         self.donor_input.clear()
         self.amount_input.clear()
+        self.memo_input.clear()
+        self.membership_checkbox.setChecked(False)
+        self.membership_amount_input.clear()
 
     def remove_selected_entry(self):
         row = self.table.currentRow()
         if row < 0:
             QMessageBox.warning(self, "No Donation Selected", "Select a donation to remove.")
+            return
+
+        if row >= len(self.entries):
+            QMessageBox.information(
+                self,
+                "Donated Purchase",
+                "This row is linked to an expense. Edit or remove it on the "
+                "Expenses page.",
+            )
+            self.app_window.show_page("expenses")
             return
 
         del self.entries[row]
@@ -302,15 +435,40 @@ class DonationsPage(QWidget):
         self.refresh_table()
 
     def refresh_table(self):
-        self.table.setRowCount(len(self.entries))
-        for row, entry in enumerate(self.entries):
+        display_entries = self.app_window.get_donation_display_entries()
+        self.table.setRowCount(len(display_entries))
+        for row, entry in enumerate(display_entries):
             cents = entry["amount_cents"]
             donor_name = entry.get("donor_name") or entry.get("description", "")
             donor_item = QTableWidgetItem(donor_name)
-            amount_item = QTableWidgetItem(f"{cents // 100}.{cents % 100:02d}")
-            amount_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            membership_cents = entry.get("membership_cents", 0)
+            detail = ""
+            if entry.get("donated_purchase"):
+                detail = "Donated Purchase"
+            elif membership_cents:
+                detail = (
+                    f"Membership: {self.format_cents(membership_cents)} | "
+                    f"Donation: {self.format_cents(cents - membership_cents)}"
+                )
+            if detail:
+                donor_item.setData(Qt.ItemDataRole.UserRole, detail)
+                donor_item.setToolTip(f"{donor_name}\n{detail}")
+
+            memo = entry.get("memo", "")
+            memo_item = QTableWidgetItem(memo)
+            memo_item.setToolTip(memo)
+            amount_item = QTableWidgetItem(self.format_cents(cents))
+            amount_alignment = Qt.AlignmentFlag.AlignRight
+            amount_alignment |= (
+                Qt.AlignmentFlag.AlignTop
+                if detail
+                else Qt.AlignmentFlag.AlignVCenter
+            )
+            amount_item.setTextAlignment(amount_alignment)
             self.table.setItem(row, 0, donor_item)
-            self.table.setItem(row, 1, amount_item)
+            self.table.setItem(row, 1, memo_item)
+            self.table.setItem(row, 2, amount_item)
+            self.table.setRowHeight(row, 44 if detail else 36)
 
         total_cents = sum(entry["amount_cents"] for entry in self.entries)
         self.total_value.setText(self.format_cents(total_cents))

@@ -39,16 +39,22 @@ class DonorRecordsPage(QWidget):
         year_row.addWidget(self.year_input)
         year_row.addStretch()
 
-        self.table = QTableWidget(0, 2)
+        self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(
-            ["Donor Name", f"Total for {self.year_input.value()}"]
+            [
+                "Donor Name",
+                "Membership",
+                "Donations",
+                "Donated Purchases",
+            ]
         )
         self.table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch
         )
-        self.table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.ResizeToContents
-        )
+        for column in range(1, 4):
+            self.table.horizontalHeader().setSectionResizeMode(
+                column, QHeaderView.ResizeMode.ResizeToContents
+            )
         self.table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
@@ -87,14 +93,30 @@ class DonorRecordsPage(QWidget):
             return
 
         self.table.setHorizontalHeaderLabels(
-            ["Donor Name", f"Total for {year}"]
+            [
+                "Donor Name",
+                f"Membership for {year}",
+                f"Donations for {year}",
+                f"Donated Purchases for {year}",
+            ]
         )
         self.table.setRowCount(len(donors))
         for row, donor in enumerate(donors):
             name_item = QTableWidgetItem(donor["display_name"])
-            total_item = QTableWidgetItem(format_cents(donor["total_cents"]))
-            total_item.setTextAlignment(
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-            )
             self.table.setItem(row, 0, name_item)
-            self.table.setItem(row, 1, total_item)
+            for column, key in enumerate(
+                (
+                    "membership_cents",
+                    "donation_cents",
+                    "donated_purchase_cents",
+                ),
+                start=1,
+            ):
+                amount_item = QTableWidgetItem(
+                    format_cents(donor[key])
+                )
+                amount_item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignRight
+                    | Qt.AlignmentFlag.AlignVCenter
+                )
+                self.table.setItem(row, column, amount_item)

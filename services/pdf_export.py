@@ -52,18 +52,6 @@ def generate_report_pdf(report):
     return pdf_data, scale
 
 
-def _wrapped_height(metrics, text, width):
-    bounds = metrics.boundingRect(
-        0,
-        0,
-        max(1, width - 8),
-        1000000,
-        int(Qt.TextFlag.TextWrapAnywhere),
-        text,
-    )
-    return max(16, bounds.height() + 4)
-
-
 def _write_pdf(destination, report):
     writer = QPdfWriter(destination)
     writer.setResolution(96)
@@ -87,8 +75,10 @@ def _write_pdf(destination, report):
         section_font = QFont("Arial", 10, QFont.Weight.Bold)
         table_header_font = QFont("Arial", 8, QFont.Weight.Bold)
         body_font = QFont("Arial", 8)
+        detail_font = QFont("Arial", 7)
         total_font = QFont("Arial", 10, QFont.Weight.Bold)
         body_metrics = QFontMetrics(body_font)
+        detail_metrics = QFontMetrics(detail_font)
         table_header_metrics = QFontMetrics(table_header_font)
 
         column_gap = 18
@@ -97,39 +87,92 @@ def _write_pdf(destination, report):
         amount_text_width = max(
             (
                 body_metrics.horizontalAdvance(str(entry.get("amount") or ""))
-                + 4
+                + 12
                 for entry in report["donations"] + report["expenses"]
             ),
-            default=72,
+            default=table_header_metrics.horizontalAdvance("Amount") + 12,
         )
         amount_width = max(
             72,
             int(left_column_width * 0.19),
             amount_text_width,
+            table_header_metrics.horizontalAdvance("Amount") + 12,
         )
-        detail_width = left_column_width - amount_width
+        transaction_content_width = left_column_width - amount_width
+        donation_first_width = min(
+            max(
+                int(transaction_content_width * 0.42),
+                table_header_metrics.horizontalAdvance("Donor Name") + 12,
+            ),
+            transaction_content_width
+            - table_header_metrics.horizontalAdvance("Memo")
+            - 12,
+        )
+        donation_second_width = transaction_content_width - donation_first_width
+        expense_first_width = min(
+            max(
+                int(transaction_content_width * 0.33),
+                table_header_metrics.horizontalAdvance("Item") + 12,
+            ),
+            transaction_content_width
+            - table_header_metrics.horizontalAdvance("Description")
+            - 12,
+        )
+        expense_second_width = transaction_content_width - expense_first_width
 
-        def table_rows(entries, detail_key):
+        main_row_height = max(16, body_metrics.height() + 4)
+        detail_row_height = detail_metrics.height() + 3
+
+        def table_rows(entries, first_key, second_key, detail_builder):
             if not entries:
-                entries = [{"amount": "", detail_key: "No entries"}]
+                entries = [{"amount": "", first_key: "No entries"}]
             rows = []
             for entry in entries:
-                detail = (
-                    entry.get(detail_key)
-                    or entry.get("description", "")
-                    or "—"
-                )
-                rows.append(
-                    (
-                        detail,
-                        entry.get("amount", ""),
-                        _wrapped_height(body_metrics, detail, detail_width),
-                    )
-                )
+                detail = detail_builder(entry)
+                rows.append({
+                    "first": entry.get(first_key, "") or "",
+                    "second": entry.get(second_key, "") or "",
+                    "amount": entry.get("amount", ""),
+                    "detail": detail,
+                    "height": (
+                        main_row_height + detail_row_height
+                        if detail
+                        else main_row_height
+                    ),
+                })
             return rows
 
-        donations = table_rows(report["donations"], "donor_name")
-        expenses = table_rows(report["expenses"], "description")
+        def donation_detail(entry):
+            if entry.get("donated_purchase"):
+                return "Donated Purchase"
+            if entry.get("membership_cents", 0):
+                return (
+                    "Membership: "
+                    f"{entry['membership_amount']} | "
+                    f"Donation: {entry['donation_amount']}"
+                )
+            return ""
+
+        def expense_detail(entry):
+            if entry.get("donated"):
+                return (
+                    "Donated by "
+                    f"{entry.get('donor_name') or 'Donor required'}"
+                )
+            return ""
+
+        donations = table_rows(
+            report["donations"],
+            "donor_name",
+            "memo",
+            donation_detail,
+        )
+        expenses = table_rows(
+            report["expenses"],
+            "description",
+            "details",
+            expense_detail,
+        )
         cash_breakdowns = report["cash_count_breakdowns"]
 
         table_title_height = 18
@@ -142,12 +185,12 @@ def _write_pdf(destination, report):
         donation_height = (
             table_title_height
             + table_header_height
-            + sum(row[2] for row in donations)
+            + sum(row["height"] for row in donations)
         )
         expense_height = (
             table_title_height
             + table_header_height
-            + sum(row[2] for row in expenses)
+            + sum(row["height"] for row in expenses)
         )
         left_column_height = donation_height + column_gap_y + expense_height
         cash_table_heights = [
@@ -251,8 +294,17 @@ def _write_pdf(destination, report):
 
         columns_top = header_height + section_gap
 
-        def draw_transaction_table(y, title, detail_heading, rows):
+        def draw_transaction_table(
+            y,
+            title,
+            first_heading,
+            second_heading,
+            first_width,
+            second_width,
+            rows,
+        ):
             table_x = 0
+            amount_x = table_x + first_width + second_width
             painter.setFont(section_font)
             painter.drawText(
                 QRect(table_x, y, left_column_width, table_title_height),
@@ -262,13 +314,28 @@ def _write_pdf(destination, report):
             header_y = y + table_title_height
             painter.setFont(table_header_font)
             painter.drawText(
-                QRect(table_x + 4, header_y, detail_width - 8, table_header_height),
+                QRect(
+                    table_x + 4,
+                    header_y,
+                    first_width - 8,
+                    table_header_height,
+                ),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                detail_heading,
+                first_heading,
             )
             painter.drawText(
                 QRect(
-                    table_x + detail_width,
+                    table_x + first_width + 4,
+                    header_y,
+                    second_width - 8,
+                    table_header_height,
+                ),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                second_heading,
+            )
+            painter.drawText(
+                QRect(
+                    amount_x,
                     header_y,
                     amount_width - 4,
                     table_header_height,
@@ -284,31 +351,68 @@ def _write_pdf(destination, report):
             )
 
             row_y = header_y + table_header_height
-            for detail, amount, row_height in rows:
+            for row in rows:
+                row_height = row["height"]
                 painter.setFont(body_font)
+                first_text = body_metrics.elidedText(
+                    row["first"],
+                    Qt.TextElideMode.ElideRight,
+                    max(1, first_width - 8),
+                )
                 painter.drawText(
                     QRect(
                         table_x + 4,
-                        row_y + 1,
-                        detail_width - 8,
-                        row_height - 2,
+                        row_y,
+                        first_width - 8,
+                        main_row_height,
                     ),
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                    | Qt.TextFlag.TextWrapAnywhere,
-                    detail,
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    first_text,
+                )
+                second_text = body_metrics.elidedText(
+                    row["second"],
+                    Qt.TextElideMode.ElideRight,
+                    max(1, second_width - 8),
                 )
                 painter.drawText(
                     QRect(
-                        table_x + detail_width,
-                        row_y + 1,
+                        table_x + first_width + 4,
+                        row_y,
+                        second_width - 8,
+                        main_row_height,
+                    ),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    second_text,
+                )
+                painter.drawText(
+                    QRect(
+                        amount_x,
+                        row_y,
                         amount_width - 4,
-                        row_height - 2,
+                        main_row_height,
                     ),
                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                    amount,
+                    row["amount"],
                 )
                 row_y += row_height
+                if row["detail"]:
+                    painter.setFont(detail_font)
+                    detail_text = detail_metrics.elidedText(
+                        row["detail"],
+                        Qt.TextElideMode.ElideRight,
+                        max(1, transaction_content_width - 20),
+                    )
+                    painter.drawText(
+                        QRect(
+                            table_x + 12,
+                            row_y - detail_row_height + 1,
+                            transaction_content_width - 20,
+                            detail_row_height - 2,
+                        ),
+                        Qt.AlignmentFlag.AlignLeft
+                        | Qt.AlignmentFlag.AlignVCenter,
+                        detail_text,
+                    )
                 painter.drawLine(
                     table_x, row_y, table_x + left_column_width, row_y
                 )
@@ -321,9 +425,15 @@ def _write_pdf(destination, report):
                 row_y,
             )
             painter.drawLine(
-                table_x + detail_width,
+                table_x + first_width,
                 header_y,
-                table_x + detail_width,
+                table_x + first_width,
+                row_y,
+            )
+            painter.drawLine(
+                amount_x,
+                header_y,
+                amount_x,
                 row_y,
             )
             return row_y
@@ -332,12 +442,18 @@ def _write_pdf(destination, report):
             columns_top,
             "Donations",
             "Donor Name",
+            "Memo",
+            donation_first_width,
+            donation_second_width,
             donations,
         )
         draw_transaction_table(
             donation_end + column_gap_y,
             "Expenses",
             "Item",
+            "Description",
+            expense_first_width,
+            expense_second_width,
             expenses,
         )
 

@@ -22,12 +22,14 @@ class HomePage(QWidget):
         saved_reports_button = QPushButton("Saved Reports")
         previous_reports_button = QPushButton("Previous Reports")
         donor_records_button = QPushButton("Donor Records")
+        settings_button = QPushButton("Settings")
 
         buttons = (
             new_report_button,
             saved_reports_button,
             previous_reports_button,
             donor_records_button,
+            settings_button,
         )
 
         for button in buttons:
@@ -42,6 +44,9 @@ class HomePage(QWidget):
         )
         donor_records_button.clicked.connect(
             lambda: self.app_window.show_page("donor_records")
+        )
+        settings_button.clicked.connect(
+            lambda: self.app_window.show_page("settings")
         )
 
         layout = QVBoxLayout()
