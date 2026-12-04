@@ -176,6 +176,9 @@ class ReportSummaryPage(QWidget):
         )
         expenses = self.app_window.get_current_expense_entries()
         cash_counts = self.app_window.get_current_cash_counts()
+        cash_kept_on_hand_cents = (
+            self.app_window.get_current_cash_kept_on_hand_cents()
+        )
         cash_totals = cash_count_totals(cash_counts)
         donation_total = sum(entry["amount_cents"] for entry in donations)
         expense_total = sum(
@@ -185,6 +188,11 @@ class ReportSummaryPage(QWidget):
         )
         total_income = donation_total + sum(cash_totals.values())
         net_activity = total_income - expense_total
+        deposit_before_floor_cents = (
+            net_activity - cash_kept_on_hand_cents
+        )
+        amount_to_deposit_cents = max(0, deposit_before_floor_cents)
+        deposit_shortfall_cents = max(0, -deposit_before_floor_cents)
 
         cash_count_breakdowns = []
         for category, label, denominations in CASH_COUNT_CATEGORIES:
@@ -222,6 +230,9 @@ class ReportSummaryPage(QWidget):
             "total_income": format_cents(total_income),
             "total_expenses": format_cents(expense_total),
             "net_activity": format_cents(net_activity),
+            "cash_kept_on_hand": format_cents(cash_kept_on_hand_cents),
+            "amount_to_deposit": format_cents(amount_to_deposit_cents),
+            "deposit_shortfall": format_cents(deposit_shortfall_cents),
             "donations": [
                 {
                     "amount": format_cents(entry["amount_cents"]),

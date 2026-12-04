@@ -76,7 +76,6 @@ class DonorRecordsPage(QWidget):
         layout.addWidget(title)
         layout.addLayout(year_row)
         layout.addWidget(self.table)
-        layout.addStretch()
         layout.addLayout(button_row)
         self.setLayout(layout)
 

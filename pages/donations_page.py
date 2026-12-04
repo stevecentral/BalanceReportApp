@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -24,7 +25,7 @@ from pages.detail_cell_delegate import DetailCellDelegate
 from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE, TEXT_INPUT
 
 
-def parse_amount(text):
+def parse_amount(text, allow_zero=False):
     text = text.strip()
     if not text:
         raise ValueError("Enter an amount.")
@@ -36,11 +37,11 @@ def parse_amount(text):
     except InvalidOperation:
         raise ValueError("Enter a valid amount.")
 
-    if amount <= 0:
+    if amount < 0 or (amount == 0 and not allow_zero):
         raise ValueError("Amount must be greater than zero.")
 
     cents = int(amount * 100)
-    if cents <= 0:
+    if cents < 0 or (cents == 0 and not allow_zero):
         raise ValueError("Amount must be greater than zero.")
     return cents
 
@@ -240,18 +241,32 @@ class DonationsPage(QWidget):
         navigation_row.addWidget(save_draft_button)
         navigation_row.addWidget(expenses_button)
 
-        layout = QVBoxLayout()
-        layout.setContentsMargins(100, 55, 100, 55)
-        layout.setSpacing(16)
-        layout.addWidget(title)
-        layout.addWidget(self.date_label)
-        layout.addWidget(entry_card)
-        layout.addWidget(self.table)
-        layout.addLayout(table_button_row)
-        layout.addStretch()
-        layout.addLayout(navigation_row)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(100, 55, 100, 55)
+        content_layout.setSpacing(16)
+        content_layout.addWidget(title)
+        content_layout.addWidget(self.date_label)
+        content_layout.addWidget(entry_card)
+        content_layout.addWidget(self.table, 1)
+        content_layout.addLayout(table_button_row)
+        content_layout.addLayout(navigation_row)
 
-        self.setLayout(layout)
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        scroll_area.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        scroll_area.setWidget(content)
+        self.scroll_area = scroll_area
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(scroll_area)
 
     def update_date(self, report_date, entries=None):
         formatted_date = report_date.toString("MMMM d, yyyy")

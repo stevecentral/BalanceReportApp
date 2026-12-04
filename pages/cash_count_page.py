@@ -4,6 +4,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -14,13 +16,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pages.donations_page import format_cents
+from pages.donations_page import format_cents, parse_amount
 from services.cash_count import (
     CASH_COUNT_CATEGORIES,
     empty_cash_counts,
     normalize_cash_counts,
 )
-from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE
+from styles import CARD, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE, TEXT_INPUT
 
 
 class CashCountPage(QWidget):
@@ -29,6 +31,7 @@ class CashCountPage(QWidget):
 
         self.app_window = app_window
         self.cash_counts = empty_cash_counts()
+        self.cash_kept_on_hand_cents = 0
         self.quantity_inputs = {}
         self.tables = {}
         self.quantity_input_order = []
@@ -205,6 +208,24 @@ class CashCountPage(QWidget):
         scroll_area.setWidget(content)
         self.scroll_area = scroll_area
 
+        cash_kept_row = QHBoxLayout()
+        cash_kept_label = QLabel("Cash Kept on Hand")
+        cash_kept_label.setStyleSheet("font-size: 14px; font-weight: 600;")
+        cash_kept_row.addWidget(cash_kept_label)
+        cash_kept_row.addWidget(QLabel("$"))
+        self.cash_kept_on_hand_input = QLineEdit("0.00")
+        self.cash_kept_on_hand_input.setObjectName(
+            "cash_kept_on_hand_input"
+        )
+        self.cash_kept_on_hand_input.setPlaceholderText("0.00")
+        self.cash_kept_on_hand_input.setStyleSheet(TEXT_INPUT)
+        self.cash_kept_on_hand_input.setMaximumWidth(180)
+        self.cash_kept_on_hand_input.editingFinished.connect(
+            self._commit_cash_kept_on_hand
+        )
+        cash_kept_row.addWidget(self.cash_kept_on_hand_input)
+        cash_kept_row.addStretch()
+
         back_button = QPushButton("Back to Expenses")
         self.back_button = back_button
         back_button.setStyleSheet(SECONDARY_BUTTON)
@@ -233,6 +254,7 @@ class CashCountPage(QWidget):
         layout.addWidget(title)
         layout.addWidget(self.date_label)
         layout.addWidget(scroll_area, 1)
+        layout.addLayout(cash_kept_row)
         layout.addLayout(navigation_row)
         self.setLayout(layout)
 
@@ -241,7 +263,11 @@ class CashCountPage(QWidget):
         ):
             self.setTabOrder(first, second)
         if self.quantity_input_order:
-            self.setTabOrder(self.quantity_input_order[-1], back_button)
+            self.setTabOrder(
+                self.quantity_input_order[-1],
+                self.cash_kept_on_hand_input,
+            )
+        self.setTabOrder(self.cash_kept_on_hand_input, back_button)
 
     def update_date(self, report_date, cash_counts=None):
         self.date_label.setText(
@@ -251,6 +277,13 @@ class CashCountPage(QWidget):
             cash_counts = self.app_window.get_current_cash_counts()
         self.cash_counts = normalize_cash_counts(cash_counts)
         self.refresh_counts(self.cash_counts)
+        self.cash_kept_on_hand_cents = (
+            self.app_window.get_current_cash_kept_on_hand_cents()
+        )
+        self.cash_kept_on_hand_input.setText(
+            f"{self.cash_kept_on_hand_cents // 100}."
+            f"{self.cash_kept_on_hand_cents % 100:02d}"
+        )
         self.update_save_status(
             bool(
                 self.app_window.report_drafts.get(
@@ -302,6 +335,39 @@ class CashCountPage(QWidget):
         self.app_window.set_current_cash_counts(self.cash_counts)
         self.app_window.mark_current_draft_dirty()
 
+    def _commit_cash_kept_on_hand(self):
+        try:
+            amount_cents = parse_amount(
+                self.cash_kept_on_hand_input.text(),
+                allow_zero=True,
+            )
+        except ValueError as error:
+            QMessageBox.warning(
+                self,
+                "Invalid Cash Kept on Hand",
+                f"Enter a nonnegative amount with no more than two "
+                f"decimal places:\n{error}",
+            )
+            self.cash_kept_on_hand_input.setText(
+                f"{self.cash_kept_on_hand_cents // 100}."
+                f"{self.cash_kept_on_hand_cents % 100:02d}"
+            )
+            self.cash_kept_on_hand_input.setFocus()
+            return
+
+        if amount_cents == self.cash_kept_on_hand_cents:
+            self.cash_kept_on_hand_input.setText(
+                f"{amount_cents // 100}.{amount_cents % 100:02d}"
+            )
+            return
+
+        self.cash_kept_on_hand_cents = amount_cents
+        self.app_window.set_current_cash_kept_on_hand_cents(amount_cents)
+        self.app_window.mark_current_draft_dirty()
+        self.cash_kept_on_hand_input.setText(
+            f"{amount_cents // 100}.{amount_cents % 100:02d}"
+        )
+
     def _refresh_category_totals(self, category):
         table = self.tables[category]
         denominations = self.cash_counts[category]
@@ -340,7 +406,7 @@ class CashCountPage(QWidget):
                 if 0 <= next_index < len(self.quantity_input_order):
                     target = self.quantity_input_order[next_index]
                 elif not backwards:
-                    target = self.back_button
+                    target = self.cash_kept_on_hand_input
                 else:
                     return super().eventFilter(watched, event)
 

@@ -108,6 +108,7 @@ class MainWindow(QMainWindow):
                     "expenses": [],
                     "opening_balance_cents": None,
                     "cash_counts": empty_cash_counts(),
+                    "cash_kept_on_hand_cents": 0,
                 }
                 load_error = True
             else:
@@ -118,6 +119,10 @@ class MainWindow(QMainWindow):
                 "opening_balance_cents": draft.get("opening_balance_cents"),
                 "cash_counts": normalize_cash_counts(
                     draft.get("cash_counts", empty_cash_counts())
+                ),
+                "cash_kept_on_hand_cents": draft.get(
+                    "cash_kept_on_hand_cents",
+                    0,
                 ),
                 "dirty": False,
             }
@@ -204,6 +209,24 @@ class MainWindow(QMainWindow):
                 normalize_cash_counts(cash_counts)
             )
 
+    def get_current_cash_kept_on_hand_cents(self):
+        if self.current_draft_key is None:
+            return 0
+        return self.report_drafts[self.current_draft_key].get(
+            "cash_kept_on_hand_cents",
+            0,
+        )
+
+    def set_current_cash_kept_on_hand_cents(self, amount_cents):
+        if type(amount_cents) is not int or amount_cents < 0:
+            raise ValueError(
+                "Cash kept on hand must be a nonnegative amount in cents."
+            )
+        if self.current_draft_key is not None:
+            self.report_drafts[self.current_draft_key][
+                "cash_kept_on_hand_cents"
+            ] = amount_cents
+
     def get_opening_balance_cents(self):
         if self.current_draft_key is None:
             return None
@@ -237,6 +260,9 @@ class MainWindow(QMainWindow):
         expenses = self.get_current_expense_entries()
         opening_balance_cents = self.get_opening_balance_cents()
         cash_counts = self.get_current_cash_counts()
+        cash_kept_on_hand_cents = (
+            self.get_current_cash_kept_on_hand_cents()
+        )
         try:
             self.draft_repository.save_draft(
                 self.current_draft_key,
@@ -244,6 +270,7 @@ class MainWindow(QMainWindow):
                 expenses,
                 opening_balance_cents,
                 cash_counts,
+                cash_kept_on_hand_cents,
             )
         except Exception as error:
             QMessageBox.critical(

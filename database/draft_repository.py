@@ -129,6 +129,12 @@ class DraftRepository:
                     "ALTER TABLE report_drafts "
                     "ADD COLUMN opening_balance_cents INTEGER"
                 )
+            if "cash_kept_on_hand_cents" not in columns:
+                connection.execute(
+                    "ALTER TABLE report_drafts "
+                    "ADD COLUMN cash_kept_on_hand_cents "
+                    "INTEGER NOT NULL DEFAULT 0"
+                )
             donation_columns = {
                 row[1]
                 for row in connection.execute("PRAGMA table_info(donation_entries)")
@@ -208,9 +214,9 @@ class DraftRepository:
                 """,
                 (date_key,),
             ).fetchall()
-            opening_row = connection.execute(
+            report_totals_row = connection.execute(
                 """
-                SELECT opening_balance_cents
+                SELECT opening_balance_cents, cash_kept_on_hand_cents
                 FROM report_drafts
                 WHERE date_key = ?
                 """,
@@ -265,7 +271,14 @@ class DraftRepository:
                 ) in expense_rows
             ],
             "opening_balance_cents": (
-                opening_row[0] if opening_row is not None else None
+                report_totals_row[0]
+                if report_totals_row is not None
+                else None
+            ),
+            "cash_kept_on_hand_cents": (
+                report_totals_row[1]
+                if report_totals_row is not None
+                else 0
             ),
             "cash_counts": cash_counts,
         }
@@ -369,6 +382,7 @@ class DraftRepository:
         expenses=None,
         opening_balance_cents=None,
         cash_counts=None,
+        cash_kept_on_hand_cents=0,
     ):
         if isinstance(donations, dict) and "donations" in donations:
             expenses = donations.get("expenses", [])
@@ -376,10 +390,21 @@ class DraftRepository:
                 "opening_balance_cents"
             )
             cash_counts = donations.get("cash_counts", cash_counts)
+            cash_kept_on_hand_cents = donations.get(
+                "cash_kept_on_hand_cents",
+                cash_kept_on_hand_cents,
+            )
             donations = donations.get("donations", [])
         if expenses is None:
             expenses = []
         normalized_cash_counts = normalize_cash_counts(cash_counts)
+        if (
+            type(cash_kept_on_hand_cents) is not int
+            or cash_kept_on_hand_cents < 0
+        ):
+            raise ValueError(
+                "Cash kept on hand must be a nonnegative amount in cents."
+            )
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -387,14 +412,21 @@ class DraftRepository:
                 connection.execute(
                     """
                     INSERT INTO report_drafts(
-                        date_key, updated_at, opening_balance_cents
+                        date_key, updated_at, opening_balance_cents,
+                        cash_kept_on_hand_cents
                     )
-                    VALUES (?, CURRENT_TIMESTAMP, ?)
+                    VALUES (?, CURRENT_TIMESTAMP, ?, ?)
                     ON CONFLICT(date_key) DO UPDATE SET
                         updated_at = CURRENT_TIMESTAMP,
-                        opening_balance_cents = excluded.opening_balance_cents
+                        opening_balance_cents = excluded.opening_balance_cents,
+                        cash_kept_on_hand_cents =
+                            excluded.cash_kept_on_hand_cents
                     """,
-                    (date_key, opening_balance_cents),
+                    (
+                        date_key,
+                        opening_balance_cents,
+                        cash_kept_on_hand_cents,
+                    ),
                 )
                 connection.execute(
                     "DELETE FROM donation_entries WHERE date_key = ?",

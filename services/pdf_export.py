@@ -266,12 +266,15 @@ def _write_pdf(destination, report):
 
         header_height = 27
         totals_height = 44
+        deposit_summary_height = 52
         required_height = (
             header_height
             + section_gap
             + max(left_column_height, right_column_height)
             + section_gap
             + totals_height
+            + section_gap
+            + deposit_summary_height
         )
         scale = min(1.0, page.height() / required_height)
 
@@ -624,6 +627,67 @@ def _write_pdf(destination, report):
                 QRect(x + 8, totals_y + 19, cell_width - 16, 21),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 amount,
+            )
+
+        deposit_summary_y = totals_y + totals_height + section_gap
+        deposit_midpoint = content_width // 2
+        painter.drawRect(
+            QRect(0, deposit_summary_y, content_width, deposit_summary_height)
+        )
+        painter.drawLine(
+            deposit_midpoint,
+            deposit_summary_y,
+            deposit_midpoint,
+            deposit_summary_y + deposit_summary_height,
+        )
+        painter.setFont(section_font)
+        painter.drawText(
+            QRect(8, deposit_summary_y + 3, deposit_midpoint - 16, 16),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            "Cash Kept on Hand",
+        )
+        painter.setFont(total_font)
+        painter.drawText(
+            QRect(8, deposit_summary_y + 19, deposit_midpoint - 16, 24),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            report.get("cash_kept_on_hand", "$0.00"),
+        )
+        deposit_x = deposit_midpoint
+        deposit_width = content_width - deposit_midpoint
+        painter.setFont(section_font)
+        painter.drawText(
+            QRect(
+                deposit_x + 8,
+                deposit_summary_y + 3,
+                deposit_width - 16,
+                16,
+            ),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            "Amount to Deposit",
+        )
+        painter.setFont(total_font)
+        painter.drawText(
+            QRect(
+                deposit_x + 8,
+                deposit_summary_y + 19,
+                deposit_width - 16,
+                22,
+            ),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            report.get("amount_to_deposit", report["net_activity"]),
+        )
+        deposit_shortfall = report.get("deposit_shortfall", "$0.00")
+        if deposit_shortfall not in ("", "$0.00"):
+            painter.setFont(body_font)
+            painter.drawText(
+                QRect(
+                    deposit_x + 8,
+                    deposit_summary_y + 37,
+                    deposit_width - 16,
+                    13,
+                ),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                f"Shortfall: {deposit_shortfall}",
             )
 
         painter.restore()

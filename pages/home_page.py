@@ -20,14 +20,12 @@ class HomePage(QWidget):
 
         new_report_button = QPushButton("Create New Report")
         saved_reports_button = QPushButton("Saved Reports")
-        previous_reports_button = QPushButton("Previous Reports")
         donor_records_button = QPushButton("Donor Records")
         settings_button = QPushButton("Settings")
 
         buttons = (
             new_report_button,
             saved_reports_button,
-            previous_reports_button,
             donor_records_button,
             settings_button,
         )
